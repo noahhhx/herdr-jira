@@ -18,17 +18,18 @@ writes an example; format under Testing). Optional
   "credentials": "~/.config/herdr-jira/credentials.json",
   "boards": [],
   "card": ["key", "summary", "assignee", "priority"],
-  "detail": ["summary", "status", "assignee", "reporter", "priority", "issuetype", "labels", "created", "updated", "description"]
+  "detail": ["summary", "status", "assignee", "reporter", "priority", "issuetype", "labels", "created", "updated", "description", "comment"]
 }
 ```
 
 - `boards`: board ids to offer; empty means every board of the credentials' `project`.
 - `card`: the fields shown on each card, in order. Known ids: `key`, `summary`,
   `status`, `assignee`, `reporter`, `priority`, `issuetype`, `labels`, `created`,
-  `updated`, `description`. Any other id, such as `customfield_10016`, is
+  `updated`, `description`, `comment` (the comment count). Any other id, such as `customfield_10016`, is
   requested from Jira and shown generically.
 - `detail`: the fields shown in the issue overlay, in order, from the same ids.
-  `description` is rendered from Atlassian Document Format to plain text.
+  `description` is rendered from Atlassian Document Format to plain text, and
+  `comment` as the issue's comment thread, oldest first.
   Key and summary are always in the overlay's header. Empty values are skipped.
 
 An invalid config shows the problem in the mod instead of the board.

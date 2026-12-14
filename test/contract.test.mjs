@@ -306,15 +306,16 @@ describe('jira contract', { skip: Boolean(target.skip) }, () => {
       const path = `${issuePath('DEMO-1')}/comment`;
       const req = { body: doc('hello from the contract test') };
       assert.deepEqual(validateRequest('POST', T.comment, req), []);
+      const { body: before } = await call('GET', T.comment, { path, expect: 200 });
       const { body: created } = await call('POST', T.comment, { path, body: req, expect: 201 });
       const { body: page } = await call('GET', T.comment, { path, expect: 200 });
-      assert.equal(page.total, 3);
+      assert.equal(page.total, before.total + 1);
       assert.equal(page.comments.at(-1).id, created.id);
       assert.deepEqual(page.comments.at(-1).body, req.body);
       const { body: second } = await call('GET', T.comment, { path, query: { startAt: '1', maxResults: '1' }, expect: 200 });
       assert.equal(second.startAt, 1);
       assert.equal(second.comments.length, 1);
-      assert.equal(second.total, 3);
+      assert.equal(second.total, before.total + 1);
       await call('POST', T.comment, { path, body: { body: 'plain string' }, expect: 400 });
     });
 
@@ -336,6 +337,7 @@ describe('jira contract', { skip: Boolean(target.skip) }, () => {
     });
 
     it('reset restores the seed and clears faults', async () => {
+      const { body: seeded } = await call('GET', T.comment, { path: `${issuePath('DEMO-1')}/comment`, expect: 200 });
       await call('POST', T.transitions, { path: trPath, body: { transition: { id: '11' } }, expect: 204 });
       await call('POST', T.comment, { path: `${issuePath('DEMO-1')}/comment`, body: { body: doc('x') }, expect: 201 });
       await control('/__fake/fault', { status: 500, count: 5 });
@@ -343,7 +345,7 @@ describe('jira contract', { skip: Boolean(target.skip) }, () => {
       const issue = (await call('GET', T.issue, { path: issuePath('DEMO-3'), expect: 200 })).body;
       assert.equal(issue.fields.status.name, 'To Do');
       const { body: page } = await call('GET', T.comment, { path: `${issuePath('DEMO-1')}/comment`, expect: 200 });
-      assert.equal(page.total, 2);
+      assert.equal(page.total, seeded.total);
     });
   });
 });

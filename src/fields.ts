@@ -57,6 +57,20 @@ const renderDate = (v: unknown) => {
   return /^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(s) ? s.slice(0, 10) + " " + s.slice(11, 16) : s;
 };
 
+export interface Comment {
+  author: string;
+  created: string; // as renderDate shows it
+  body: string; // plain text, paragraphs split by a blank line
+}
+
+// Jira's `comment` field (a page of comments, oldest first) as typed comments; anything malformed is skipped.
+function parseComments(v: unknown): Comment[] {
+  const list = typeof v === "object" && v !== null ? (v as { comments?: unknown }).comments : undefined;
+  if (!Array.isArray(list)) return [];
+  return list.filter((c): c is Record<string, unknown> => typeof c === "object" && c !== null)
+    .map((c) => ({ author: renderGeneric(c.author) || "Unknown", created: renderDate(c.created), body: renderDescription(c.body) }));
+}
+
 const generic = (jiraField: string, label: string): FieldDef => ({ jiraField, label, render: renderGeneric });
 
 const FIELDS: Record<string, FieldDef> = {
@@ -71,7 +85,13 @@ const FIELDS: Record<string, FieldDef> = {
   created: { jiraField: "created", label: "Created", render: renderDate },
   updated: { jiraField: "updated", label: "Updated", render: renderDate },
   description: { jiraField: "description", label: "Description", render: renderDescription },
+  comment: { jiraField: "comment", label: "Comments", render: (v) => {
+    const n = parseComments(v).length;
+    return n ? `${n} comment${n === 1 ? "" : "s"}` : "";
+  } },
 };
+
+export const commentsOf = (card: Card): Comment[] => parseComments(card.fields.comment);
 
 // Ids with a built-in renderer, offered by the settings panel.
 export const KNOWN_FIELDS: string[] = Object.keys(FIELDS);

@@ -23,7 +23,7 @@ export const DEFAULT_CONFIG: Config = {
   credentials: "~/.config/herdr-jira/credentials.json",
   boards: [],
   card: ["key", "summary", "assignee", "priority"],
-  detail: ["summary", "status", "assignee", "reporter", "priority", "issuetype", "labels", "created", "updated", "description"],
+  detail: ["summary", "status", "assignee", "reporter", "priority", "issuetype", "labels", "created", "updated", "description", "comment"],
 };
 
 export class ConfigError extends Error {}

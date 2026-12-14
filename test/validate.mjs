@@ -76,7 +76,7 @@ export function validateResponse(method, pathTemplate, status, body) {
 }
 
 // IssueBean.fields is free-form in the spec, so check the well-known fields against their component schemas.
-const FIELD_SCHEMAS = { status: 'StatusDetails', assignee: 'UserDetails', reporter: 'UserDetails' };
+const FIELD_SCHEMAS = { status: 'StatusDetails', assignee: 'UserDetails', reporter: 'UserDetails', comment: 'PageOfComments' };
 
 function issueFieldErrors(issues) {
   const errs = [];

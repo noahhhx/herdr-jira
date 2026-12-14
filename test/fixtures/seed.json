@@ -416,7 +416,79 @@
             "content": [
               {
                 "type": "text",
-                "text": "Workflow file is up for review."
+                "text": "Workflow file is up for review. Caching node_modules took the run from 6 minutes to under 2."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "20004",
+      "issue": "DEMO-1",
+      "author": "maya",
+      "created": "2026-03-03T11:20:00.000+0000",
+      "body": {
+        "version": 1,
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "Looks good. Can we also run the contract tests against the fake on every PR?"
+              }
+            ]
+          },
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "They caught the transition bug last sprint, so I'd rather not lose that."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "20005",
+      "issue": "DEMO-1",
+      "author": "jon",
+      "created": "2026-03-03T14:05:00.000+0000",
+      "body": {
+        "version": 1,
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "+1. I'll add a matrix for Node 22 and 24 while we're at it."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "20006",
+      "issue": "DEMO-1",
+      "author": "me",
+      "created": "2026-03-04T08:45:00.000+0000",
+      "body": {
+        "version": 1,
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "Both added. Merging once the review is in."
               }
             ]
           }
@@ -524,5 +596,23 @@
       "name": "Sprint 2",
       "state": "future"
     }
-  ]
+  ],
+  "people": {
+    "maya": {
+      "accountId": "5b10ac8d82e05b22cc7d4e01",
+      "accountType": "atlassian",
+      "active": true,
+      "displayName": "Maya Lindqvist",
+      "emailAddress": "maya@example.com",
+      "timeZone": "UTC"
+    },
+    "jon": {
+      "accountId": "5b10ac8d82e05b22cc7d4e02",
+      "accountType": "atlassian",
+      "active": true,
+      "displayName": "Jon Okafor",
+      "emailAddress": "jon@example.com",
+      "timeZone": "UTC"
+    }
+  }
 }

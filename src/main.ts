@@ -3,12 +3,12 @@
 // into dist/main.js and installs it as ~/.config/herdr-app/mods/jira.
 
 import { View, div } from "gpui-kit";
-import type { Context, Element, FocusHandle, Point, Size } from "gpui-kit";
+import type { Color, Context, Element, FocusHandle, Point, Size } from "gpui-kit";
 import { Input, InputState, h_flex, v_flex } from "gpui-base";
 import { nextCommand } from "herdr";
 import { DEFAULT_CONFIG, loadConfig, loadCredentials, locateConfig, parseConfig, saveConfig } from "./config";
 import type { Config } from "./config";
-import { KNOWN_FIELDS, jiraFields, label, renderField } from "./fields";
+import { KNOWN_FIELDS, commentsOf, jiraFields, label, renderField } from "./fields";
 import { JiraClient } from "./jira";
 import type { Board, Card, Column, Sprint } from "./jira";
 import { theme } from "./theme";
@@ -49,6 +49,32 @@ interface Detail {
   gen: number; // bumped by every open; a result for an older one is dropped
   view: DetailView;
 }
+
+// Where the detail overlay puts a configured field: the header, the footer, or (anything else) the body.
+const HEADER_FIELDS = new Set(["key", "summary", "issuetype", "status"]);
+const FOOTER_FIELDS = new Set(["created", "updated"]);
+const PERSON_FIELDS = new Set(["assignee", "reporter"]);
+const LONG_FIELDS = new Set(["description", "comment"]); // full-width sections below the property grid
+const PRIORITY_TONE: Record<string, "blocked" | "working" | "accent"> = { Highest: "blocked", High: "blocked", Medium: "working", Low: "accent", Lowest: "accent" };
+
+// A theme color at `alpha` opacity; theme colors are #rrggbb or #rrggbbaa.
+const tint = (c: Color, alpha: number): Color => `${c.slice(0, 7)}${Math.round(alpha * 255).toString(16).padStart(2, "0")}` as Color;
+const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join("");
+const statusTone = (card: Card): Color => {
+  const t = theme();
+  const category = (card.fields.status as { statusCategory?: { key?: string } } | undefined)?.statusCategory?.key;
+  return category === "done" ? t.done : category === "indeterminate" ? t.working : t.muted;
+};
+const caption = (text: string) => div().text_size(11).font_semibold().text_color(theme().dim).child(text.toUpperCase());
+const paragraphs = (text: string) => v_flex().gap(10).text_color(theme().foreground).line_height(1.6)
+  .children(text.split(/\n{2,}/).map((p) => div().child(p)));
+// Initials on a color picked from the name, so one person is one color everywhere.
+const avatar = (name: string, size: number) => {
+  const t = theme();
+  const hue = t[`ansi${1 + [...name].reduce((h, c) => (Math.imul(h, 31) + c.charCodeAt(0)) >>> 0, 7) % 6}` as `ansi${1 | 2 | 3 | 4 | 5 | 6}`];
+  return div().size(size).flex_none().rounded_full().flex().items_center().justify_center().text_size(Math.round(size * 0.42)).font_semibold()
+    .bg(tint(hue, 0.28)).text_color(t.foreground).child(initials(name));
+};
 
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const chip = (id: string, label: string, active: boolean, onClick: (cx: Context) => void) => {
@@ -248,38 +274,103 @@ export default class Jira extends View {
     cx.notify();
   }
 
-  // Key and summary are in the header, so their rows are skipped.
-  private detailRows(card: Card): Element {
+  // One property's value: people get an avatar, priority a colored dot, labels chips.
+  private detailValue(id: string, text: string): Element {
     const t = theme();
-    const rows = this.config!.detail.filter((id) => id !== "key" && id !== "summary").map((id) => ({ id, text: renderField(id, card) })).filter((r) => r.text);
-    return v_flex().gap(8).children(rows.map((r) => r.id === "description"
-      ? v_flex().gap(2).child(div().text_color(t.muted).child(label(r.id))).child(div().text_color(t.foreground).child(r.text))
-      : h_flex().gap(8).items_start().child(div().w(96).flex_none().text_color(t.muted).child(label(r.id))).child(div().flex_1().min_w_0().text_color(t.foreground).child(r.text))));
+    if (PERSON_FIELDS.has(id)) {
+      const nobody = text === "Unassigned";
+      const pic = nobody ? div().size(22).flex_none().rounded_full().border_1().border_dashed().border_color(t.dim) : avatar(text, 22);
+      return h_flex().gap(8).items_center().child(pic).child(div().text_color(nobody ? t.muted : t.foreground).child(text));
+    }
+    if (id === "priority") {
+      const tone = t[PRIORITY_TONE[text] ?? "muted"];
+      return h_flex().gap(8).items_center().child(div().size(8).flex_none().rounded_full().bg(tone)).child(div().text_color(t.foreground).child(text));
+    }
+    if (id === "labels") {
+      return h_flex().gap(4).flex_wrap().children(text.split(", ").map((l) =>
+        div().px(8).py(2).rounded(4).bg(t.raised).border_1().border_color(t.border).text_size(12).text_color(t.foreground).child(l)));
+    }
+    return div().text_color(t.foreground).child(text);
   }
 
-  // A dimmed layer over the board with a centered panel: header, then a row per configured detail field.
+  // Comments oldest first; a line joins each avatar to the next, like a chat thread.
+  private commentThread(card: Card): Element {
+    const t = theme();
+    const comments = commentsOf(card);
+    return v_flex().gap(14)
+      .child(h_flex().gap(8).items_center().child(caption("Comments"))
+        .child(div().px(6).rounded_full().bg(t.raised).text_size(11).font_semibold().text_color(t.muted).child(String(comments.length))))
+      .child(v_flex().children(comments.map((c, i) => {
+        const last = i === comments.length - 1;
+        return h_flex().gap(12).items_stretch()
+          .child(v_flex().items_center().flex_none().child(avatar(c.author, 28))
+            .when(!last, (e) => e.child(div().w(1).flex_1().mt(6).mb(2).bg(t.border))))
+          .child(v_flex().flex_1().min_w_0().gap(4).pt(4).when(!last, (e) => e.pb(20))
+            .child(h_flex().gap(8).items_center()
+              .child(div().font_semibold().text_color(t.foreground).child(c.author))
+              .child(div().text_size(12).text_color(t.dim).child(c.created)))
+            .child(paragraphs(c.body)));
+      })));
+  }
+
+  // The scrolling middle: a two-column property grid, then the description and comments, with a rule between sections.
+  private detailBody(card: Card): Element {
+    const t = theme();
+    const fields = this.config!.detail.filter((id) => !HEADER_FIELDS.has(id) && !FOOTER_FIELDS.has(id))
+      .map((id) => ({ id, text: renderField(id, card) })).filter((r) => r.text);
+    const props = fields.filter((r) => !LONG_FIELDS.has(r.id));
+    const sections = [
+      ...(props.length ? [h_flex().flex_wrap().gap_y(18).children(props.map((r) =>
+        v_flex().w("50%").pr(16).gap(6).child(caption(label(r.id))).child(this.detailValue(r.id, r.text))))] : []),
+      ...fields.filter((r) => LONG_FIELDS.has(r.id)).map((r) => r.id === "comment"
+        ? this.commentThread(card)
+        : v_flex().gap(10).child(caption(label(r.id))).child(paragraphs(r.text))),
+    ];
+    return v_flex().gap(20).children(sections.map((s, i) => (i ? s.pt(20).border_t_1().border_color(t.border) : s)));
+  }
+
+  // A dimmed layer over the board with a centered panel: header (type, key, status, summary),
+  // the configured fields, and a footer with the timestamps.
   // Herdr's window.open_dialog needs a ShellRoot window, so this is drawn in the pane instead.
   private detailOverlay(d: Detail): Element {
     const t = theme();
     const v = d.view;
     const card = v.kind === "ready" ? v.card : this.ready()?.cards.find((c) => c.key === d.key);
-    const body = v.kind === "loading" ? div().text_color(t.muted).child("Loading…")
-      : v.kind === "error" ? div().text_color(t.blocked).child(v.message)
-      : this.detailRows(v.card);
-    const panel = v_flex().id("detail").track_focus(this.detailFocus).w("85%").max_w(640).max_h("85%").gap(8).p(12).rounded(8)
-      .bg(t.surface).border_1().border_color(t.border).shadow_lg().text_size(13)
+    const field = (id: string) => (card && this.config!.detail.includes(id) ? renderField(id, card) : "");
+    const type = field("issuetype");
+    const status = field("status");
+    const tone = card ? statusTone(card) : t.muted;
+    const stamps = [...FOOTER_FIELDS].map((id) => [label(id), field(id)]).filter(([, s]) => s).map(([l, s]) => `${l} ${s}`);
+    const open = h_flex().id("detail-open").gap(6).items_center().px(10).py(5).rounded(6).flex_none().cursor_pointer()
+      .border_1().border_color(t.border).text_size(12).font_medium().text_color(t.foreground).hover((h) => h.bg(t.hover))
+      .on_click((_, cx) => cx.open_url(`${this.site}/browse/${d.key}`)).child("Open in Jira").child(div().text_color(t.muted).child("↗"));
+    const close = div().id("detail-close").size(28).flex_none().rounded(6).flex().items_center().justify_center().cursor_pointer()
+      .text_color(t.muted).hover((h) => h.bg(t.hover).text_color(t.foreground)).on_click((_, cx) => this.closeDetail(cx)).child("✕");
+    const header = v_flex().flex_none().gap(12).px(24).pt(18).pb(20).border_b_1().border_color(t.border)
+      .child(h_flex().gap(8).items_center()
+        .when(!!type, (e) => e.child(div().px(6).py(1).rounded(4).bg(t.raised).border_1().border_color(t.border).text_size(11).font_medium().text_color(t.muted).child(type)))
+        .child(div().text_size(12).font_medium().text_color(t.muted).child(d.key))
+        .when(!!status, (e) => e.child(h_flex().gap(6).items_center().px(8).py(2).rounded_full().bg(tint(tone, 0.14))
+          .child(div().size(6).rounded_full().bg(tone)).child(div().text_size(11).font_semibold().text_color(tone).child(status))))
+        .child(div().flex_1())
+        .child(open)
+        .child(close))
+      .child(div().text_size(20).line_height(1.35).font_semibold().text_color(t.foreground).child(card ? renderField("summary", card) : d.key));
+    const body = v.kind === "loading" ? div().py(24).text_color(t.muted).child("Loading…")
+      : v.kind === "error" ? div().px(12).py(8).rounded(6).border_1().border_color(t.blocked).bg(tint(t.blocked, 0.08)).text_color(t.blocked).child(v.message)
+      : this.detailBody(v.card);
+    const footer = h_flex().flex_none().gap(16).items_center().px(24).py(10).border_t_1().border_color(t.border).bg(t.surface).text_size(12).text_color(t.dim)
+      .child(div().flex_1().min_w_0().truncate().child(stamps.join("  ·  ")))
+      .child(div().flex_none().child("Esc to close"));
+    const panel = v_flex().id("detail").track_focus(this.detailFocus).w("85%").max_w(720).max_h("85%").rounded(12).overflow_hidden()
+      .bg(t.popover).border_1().border_color(t.border).shadow_lg().text_size(13)
       .on_key_down((e, cx) => { if (e.key === "escape") this.closeDetail(cx); })
       .on_mouse_down("left", (_, cx) => cx.stop_propagation())
       .on_mouse_up("left", (_, cx) => cx.stop_propagation())
-      .child(
-        h_flex().gap(8).items_center()
-          .child(div().flex_none().text_color(t.muted).font_semibold().child(d.key))
-          .child(div().flex_1().min_w_0().text_color(t.foreground).font_semibold().child(card ? renderField("summary", card) : ""))
-          .child(this.button("detail-open", "Open in Jira", (cx) => cx.open_url(`${this.site}/browse/${d.key}`)))
-          .child(this.button("detail-close", "✕", (cx) => this.closeDetail(cx))),
-      )
-      .child(v_flex().id("detail-body").flex_1().min_h_0().overflow_y_scroll().child(body));
-    return div().id("detail-backdrop").absolute().inset(0).flex().items_center().justify_center().bg("#000000aa")
+      .child(header)
+      .child(v_flex().id("detail-body").flex_1().min_h_0().overflow_y_scroll().px(24).py(20).child(body))
+      .child(footer);
+    return div().id("detail-backdrop").absolute().inset(0).flex().items_center().justify_center().bg("#00000099")
       .on_mouse_down("left", (_, cx) => { cx.stop_propagation(); this.closeDetail(cx); })
       .on_mouse_up("left", (_, cx) => cx.stop_propagation())
       .child(panel);

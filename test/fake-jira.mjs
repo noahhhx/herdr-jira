@@ -45,8 +45,9 @@ export async function startFakeJira({ port = 0 } = {}) {
     name: s.name,
     statusCategory: { self: `${base}${API}/statuscategory/${s.category.id}`, ...s.category },
   });
-  const userDetails = () => {
-    const { accountId, accountType, active, displayName, emailAddress, timeZone } = model.user;
+  // 'me' is the authenticated user; any other ref names one of the seed's people.
+  const userDetails = (ref = 'me') => {
+    const { accountId, accountType, active, displayName, emailAddress, timeZone } = ref === 'me' ? model.user : model.people[ref];
     return { self: `${base}${API}/user?accountId=${accountId}`, accountId, accountType, active, displayName, emailAddress, timeZone };
   };
   const person = (ref) => (ref === 'me' ? userDetails() : null);
@@ -61,6 +62,7 @@ export async function startFakeJira({ port = 0 } = {}) {
     priority: { id: '3', name: i.priority },
     project: { id: model.project.id, key: model.project.key, name: model.project.name, projectTypeKey: model.project.projectTypeKey },
     labels: i.labels,
+    comment: commentPage(i),
     created: i.created,
     updated: i.updated,
   });
@@ -392,7 +394,7 @@ export async function startFakeJira({ port = 0 } = {}) {
         const i = findIssue(params.issueIdOrKey);
         const startAt = intParam(q, 'startAt', 0, 0);
         const maxResults = intParam(q, 'maxResults', 5000, 1);
-        let all = model.comments.filter((c) => c.issue === i.key);
+        let all = commentsOf(i);
         if (q.get('orderBy') === '-created') all = [...all].reverse();
         const comments = all.slice(startAt, startAt + maxResults).map(renderComment);
         return { status: 200, body: { startAt, maxResults, total: all.length, comments } };
@@ -418,12 +420,19 @@ export async function startFakeJira({ port = 0 } = {}) {
     re: new RegExp('^' + r.template.replace(/\{(\w+)\}/g, '(?<$1>[^/]+)') + '$'),
   }));
 
+  const commentsOf = (i) => model.comments.filter((c) => c.issue === i.key);
+  // Like Jira's `comment` issue field: every comment, oldest first, as one page.
+  const commentPage = (i) => {
+    const comments = commentsOf(i).map(renderComment);
+    return { comments, maxResults: comments.length, total: comments.length, startAt: 0 };
+  };
+
   const renderComment = (c) => ({
     self: `${base}${API}/issue/${findIssue(c.issue).id}/comment/${c.id}`,
     id: c.id,
-    author: userDetails(),
+    author: userDetails(c.author),
     body: c.body,
-    updateAuthor: userDetails(),
+    updateAuthor: userDetails(c.author),
     created: c.created,
     updated: c.created,
     jsdPublic: true,
