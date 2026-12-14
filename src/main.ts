@@ -37,7 +37,10 @@ interface Draft {
 }
 
 type FieldList = "card" | "detail";
-const LISTS: [FieldList, string][] = [["card", "Card fields"], ["detail", "Detail fields"]];
+const LISTS: [FieldList, string, string][] = [
+  ["card", "Card fields", "Fields on each card, top to bottom."],
+  ["detail", "Detail fields", "Rows in the issue detail view."],
+];
 const CLICK_SLOP = 4; // px a press may move and still be a click
 
 type DetailView = { kind: "loading" } | { kind: "error"; message: string } | { kind: "ready"; card: Card };
@@ -370,7 +373,7 @@ export default class Jira extends View {
         .child(header)
         .when(!!d.error, (e) => e.child(note(d.error!)))
         .child(boards)
-        .children(LISTS.map(([list, title]) => this.fieldSection(d, list, title, list === "card" ? "Fields on each card, top to bottom." : "Rows in the issue detail view.")))
+        .children(LISTS.map(([list, title, desc]) => this.fieldSection(d, list, title, desc)))
         .child(creds));
   }
 
