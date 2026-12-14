@@ -1,0 +1,441 @@
+{
+  "auth": {
+    "email": "fake@example.com",
+    "token": "fake-token"
+  },
+  "user": {
+    "accountId": "5b10ac8d82e05b22cc7d4ef5",
+    "accountType": "atlassian",
+    "active": true,
+    "displayName": "Fake Tester",
+    "emailAddress": "fake@example.com",
+    "timeZone": "UTC",
+    "locale": "en_US"
+  },
+  "project": {
+    "id": "10000",
+    "key": "DEMO",
+    "name": "Demo Project",
+    "projectTypeKey": "software"
+  },
+  "statuses": [
+    {
+      "id": "10",
+      "name": "To Do",
+      "category": {
+        "id": 2,
+        "key": "new",
+        "name": "To Do",
+        "colorName": "blue-gray"
+      }
+    },
+    {
+      "id": "20",
+      "name": "In Progress",
+      "category": {
+        "id": 4,
+        "key": "indeterminate",
+        "name": "In Progress",
+        "colorName": "yellow"
+      }
+    },
+    {
+      "id": "30",
+      "name": "In Review",
+      "category": {
+        "id": 4,
+        "key": "indeterminate",
+        "name": "In Progress",
+        "colorName": "yellow"
+      }
+    },
+    {
+      "id": "40",
+      "name": "Done",
+      "category": {
+        "id": 3,
+        "key": "done",
+        "name": "Done",
+        "colorName": "green"
+      }
+    }
+  ],
+  "transitions": [
+    {
+      "id": "11",
+      "name": "Start progress",
+      "from": [
+        "10"
+      ],
+      "to": "20"
+    },
+    {
+      "id": "21",
+      "name": "Request review",
+      "from": [
+        "20"
+      ],
+      "to": "30"
+    },
+    {
+      "id": "31",
+      "name": "Done",
+      "from": [
+        "30"
+      ],
+      "to": "40"
+    },
+    {
+      "id": "12",
+      "name": "Stop progress",
+      "from": [
+        "20"
+      ],
+      "to": "10"
+    },
+    {
+      "id": "22",
+      "name": "Back to progress",
+      "from": [
+        "30"
+      ],
+      "to": "20"
+    },
+    {
+      "id": "41",
+      "name": "Reopen",
+      "from": [
+        "40"
+      ],
+      "to": "10"
+    }
+  ],
+  "issues": [
+    {
+      "id": "10001",
+      "key": "DEMO-1",
+      "summary": "Set up CI pipeline",
+      "status": "20",
+      "assignee": "me",
+      "description": {
+        "version": 1,
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "Wire up CI so every push runs the test suite."
+              }
+            ]
+          },
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "Steps:"
+              }
+            ]
+          },
+          {
+            "type": "bulletList",
+            "content": [
+              {
+                "type": "listItem",
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "Add a workflow file"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "listItem",
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "Cache node_modules"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "listItem",
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "Report failures in the PR"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "codeBlock",
+            "attrs": {
+              "language": "sh"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "npm ci\nnpm test"
+              }
+            ]
+          },
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "Owner: "
+              },
+              {
+                "type": "mention",
+                "attrs": {
+                  "id": "5b10ac8d82e05b22cc7d4ef5",
+                  "text": "@Fake Tester"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "type": "Task",
+      "priority": "High",
+      "labels": [
+        "ci"
+      ],
+      "created": "2026-03-01T09:00:00.000+0000",
+      "updated": "2026-03-01T10:00:00.000+0000"
+    },
+    {
+      "id": "10002",
+      "key": "DEMO-2",
+      "summary": "Login page crashes on empty password",
+      "status": "10",
+      "assignee": null,
+      "description": {
+        "version": 1,
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "Submitting the form with an empty password throws."
+              }
+            ]
+          }
+        ]
+      },
+      "type": "Bug",
+      "priority": "Highest",
+      "labels": [
+        "bug",
+        "auth"
+      ],
+      "created": "2026-03-02T09:00:00.000+0000",
+      "updated": "2026-03-02T10:00:00.000+0000"
+    },
+    {
+      "id": "10003",
+      "key": "DEMO-3",
+      "summary": "Write onboarding docs",
+      "status": "10",
+      "assignee": "me",
+      "description": null,
+      "type": "Task",
+      "priority": "Medium",
+      "labels": [],
+      "created": "2026-03-03T09:00:00.000+0000",
+      "updated": "2026-03-03T10:00:00.000+0000"
+    },
+    {
+      "id": "10004",
+      "key": "DEMO-4",
+      "summary": "Upgrade dependencies",
+      "status": "30",
+      "assignee": "me",
+      "description": {
+        "version": 1,
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "Bump everything to latest."
+              }
+            ]
+          }
+        ]
+      },
+      "type": "Task",
+      "priority": "Low",
+      "labels": [],
+      "created": "2026-03-04T09:00:00.000+0000",
+      "updated": "2026-03-04T10:00:00.000+0000"
+    },
+    {
+      "id": "10005",
+      "key": "DEMO-5",
+      "summary": "Dark mode",
+      "status": "40",
+      "assignee": null,
+      "description": {
+        "version": 1,
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "Support a dark theme."
+              }
+            ]
+          }
+        ]
+      },
+      "type": "Story",
+      "priority": "Medium",
+      "labels": [],
+      "created": "2026-03-05T09:00:00.000+0000",
+      "updated": "2026-03-05T10:00:00.000+0000"
+    },
+    {
+      "id": "10006",
+      "key": "DEMO-6",
+      "summary": "Rate limit the API",
+      "status": "20",
+      "assignee": null,
+      "description": {
+        "version": 1,
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "Return 429 above 100 req/min."
+              }
+            ]
+          },
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "Include a Retry-After header."
+              }
+            ]
+          }
+        ]
+      },
+      "type": "Story",
+      "priority": "High",
+      "labels": [],
+      "created": "2026-03-06T09:00:00.000+0000",
+      "updated": "2026-03-06T10:00:00.000+0000"
+    },
+    {
+      "id": "10007",
+      "key": "DEMO-7",
+      "summary": "Remove legacy endpoint",
+      "status": "40",
+      "assignee": "me",
+      "description": null,
+      "type": "Task",
+      "priority": "Lowest",
+      "labels": [
+        "cleanup"
+      ],
+      "created": "2026-03-07T09:00:00.000+0000",
+      "updated": "2026-03-07T10:00:00.000+0000"
+    }
+  ],
+  "comments": [
+    {
+      "id": "20001",
+      "issue": "DEMO-1",
+      "author": "me",
+      "created": "2026-03-02T09:00:00.000+0000",
+      "body": {
+        "version": 1,
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "Started on this; GitHub Actions looks simplest."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "20002",
+      "issue": "DEMO-1",
+      "author": "me",
+      "created": "2026-03-03T09:00:00.000+0000",
+      "body": {
+        "version": 1,
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "Workflow file is up for review."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "20003",
+      "issue": "DEMO-2",
+      "author": "me",
+      "created": "2026-03-04T09:00:00.000+0000",
+      "body": {
+        "version": 1,
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "Reproduced on staging."
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}
