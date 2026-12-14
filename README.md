@@ -3,7 +3,7 @@
 A [herdr](https://github.com/topics/herdr) plugin for working with Jira so you can skip Jira's web UI.
 
 A bare board view: pick a board, pick a sprint, see its issues in the board's
-columns, and move an issue to the neighbouring column with `‹` / `›`. `↻`
+columns, and move an issue to another column by dragging its card, or to the neighbouring one with `‹` / `›`. `↻`
 reloads. The last board and sprint are remembered.
 
 ## Configure

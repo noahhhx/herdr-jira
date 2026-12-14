@@ -1,5 +1,5 @@
 // The Jira mod: pick a board and sprint, see its issues in the board's
-// columns, move one to the neighbouring column. scripts/dev-load bundles this
+// columns, move one to another column. scripts/dev-load bundles this
 // into dist/main.js and installs it as ~/.config/herdr-app/mods/jira.
 
 import { View, div } from "gpui-kit";
@@ -57,6 +57,7 @@ export default class Jira extends View {
   private fieldInput!: InputState;
   private client: JiraClient | null = null;
   private gen = 0; // bumped by every load; a result from an older one is dropped
+  private drag: { key: string; from: number; over: number } | null = null; // a card being dragged, and the column under the pointer
   private site = ""; // remembered board/sprint are per site, so the fake doesn't inherit real board ids
 
   private lastBoard = () => `jira.board@${this.site}`;
@@ -72,7 +73,7 @@ export default class Jira extends View {
         const [cmd, key, dir] = (await nextCommand()).split(/[\s:]+/);
         if (cmd === "reload") this.reload(cx);
         else if (cmd === "settings") this.openSettings(cx);
-        else if (cmd === "move" && key && (dir === "next" || dir === "prev")) this.move(cx, key, dir === "next" ? 1 : -1);
+        else if (cmd === "move" && key && (dir === "next" || dir === "prev")) this.moveBy(cx, key, dir === "next" ? 1 : -1);
         cx.notify();
       }
     });
@@ -80,6 +81,7 @@ export default class Jira extends View {
 
   private set(cx: Context, state: State) {
     this.state = state;
+    this.drag = null;
     cx.notify();
   }
 
@@ -248,15 +250,22 @@ export default class Jira extends View {
     this.run(cx, "Loading sprint…", async () => ({ ...s, sprint, cards: await this.client!.issues(s.board, sprint, jiraFields(this.config!.card)), notice: null }));
   }
 
-  // Move a card to the neighbouring column by taking the Jira transition whose target status is in that column.
-  move(cx: Context, key: string, step: 1 | -1) {
+  private moveBy(cx: Context, key: string, step: 1 | -1) {
+    const s = this.ready();
+    const card = s?.cards.find((c) => c.key === key);
+    const from = s?.columns.findIndex((c) => card && c.statusIds.includes(card.statusId)) ?? -1;
+    if (from >= 0) this.move(cx, key, from + step);
+  }
+
+  // Move a card to column `to` by taking the Jira transition whose target status is in that column.
+  move(cx: Context, key: string, to: number) {
     const s = this.ready();
     const client = this.client;
     if (!s || !client) return;
     const card = s.cards.find((c) => c.key === key);
     const from = s.columns.findIndex((c) => card && c.statusIds.includes(card.statusId));
-    const target = s.columns[from + step];
-    if (!card || from < 0 || !target) return;
+    const target = s.columns[to];
+    if (!card || from < 0 || !target || to === from) return;
     const gen = ++this.gen;
     const notice = (text: string | null): Ready => ({ ...(this.ready() ?? s), notice: text });
     cx.spawn(async (cx) => {
@@ -279,7 +288,8 @@ export default class Jira extends View {
 
   render() {
     const t = theme();
-    const root = v_flex().id("jira").size_full().bg(t.surface).p(10).gap(8).text_size(13);
+    const root = v_flex().id("jira").size_full().bg(t.surface).p(10).gap(8).text_size(13)
+      .on_mouse_up("left", (_, cx) => this.endDrag(cx));
     if (this.settings) return this.settingsPanel(this.settings);
     const s = this.state;
     if (s.kind === "loading") return root.child(div().text_color(t.muted).child(s.what));
@@ -310,6 +320,12 @@ export default class Jira extends View {
     );
   }
 
+  private endDrag(cx: Context) {
+    if (!this.drag) return;
+    this.drag = null;
+    cx.notify();
+  }
+
   private button(id: string, label: string, onClick: (cx: Context) => void): Element {
     const t = theme();
     return div().id(id).px(8).py(3).rounded(6).cursor_pointer().flex_none().bg(t.raised).text_color(t.foreground)
@@ -319,7 +335,20 @@ export default class Jira extends View {
   private column(s: Ready, col: Column, index: number): Element {
     const t = theme();
     const cards = s.cards.filter((c) => col.statusIds.includes(c.statusId));
-    return v_flex().id(`col-${index}`).flex_1().h_full().min_w_0().min_h_0().gap(6).p(6).rounded(8).bg(t.canvas)
+    const drag = this.drag;
+    const target = !!drag && drag.over === index && drag.from !== index;
+    return v_flex().id(`col-${index}`).flex_1().h_full().min_w_0().min_h_0().gap(6).p(6).rounded(8).bg(target ? t.selected : t.canvas)
+      .on_mouse_move((_, cx) => {
+        if (!this.drag || this.drag.over === index) return;
+        this.drag = { ...this.drag, over: index };
+        cx.notify();
+      })
+      .on_mouse_up("left", (_, cx) => {
+        if (!drag) return;
+        this.drag = null;
+        cx.notify();
+        if (drag.from !== index) this.move(cx, drag.key, index);
+      })
       .child(div().text_color(t.muted).font_semibold().child(`${col.name} · ${cards.length}`))
       .child(v_flex().id(`col-${index}-cards`).flex_1().min_h_0().gap(6).overflow_y_scroll().children(cards.map((c) => this.card(s, c, index))));
   }
@@ -330,10 +359,17 @@ export default class Jira extends View {
     const arrow = (dir: "‹" | "›", step: 1 | -1) => {
       const enabled = column + step >= 0 && column + step < s.columns.length;
       return div().id(`mv-${card.key}-${dir}`).px(8).rounded(4).text_color(enabled ? t.foreground : t.dim)
-        .when(enabled, (e) => e.cursor_pointer().hover((h) => h.bg(t.hover)).on_click((_, cx) => this.move(cx, card.key, step)))
+        .when(enabled, (e) => e.cursor_pointer().hover((h) => h.bg(t.hover)).on_click((_, cx) => this.move(cx, card.key, column + step)))
+        .on_mouse_down("left", (_, cx) => cx.stop_propagation())
         .child(dir);
     };
     return v_flex().id(`card-${card.key}`).gap(2).p(8).rounded(6).bg(t.raised).border_1().border_color(t.border)
+      .when(this.drag?.key === card.key, (e) => e.opacity(0.5))
+      .when(!!this.drag, (e) => e.cursor_grabbing()).when(!this.drag, (e) => e.cursor_grab())
+      .on_mouse_down("left", (_, cx) => {
+        this.drag = { key: card.key, from: column, over: column };
+        cx.notify();
+      })
       .children(lines.map((l) => div().text_color(l.id === "summary" ? t.foreground : t.muted).child(l.text)))
       .child(h_flex().justify_end().gap(4).child(arrow("‹", -1)).child(arrow("›", 1)));
   }
