@@ -27,8 +27,13 @@ writes an example; format under Testing). Optional
 
 An invalid config shows the problem in the mod instead of the board.
 
+The ⚙ button (or `jira.settings`) opens a settings panel that edits this file:
+toggle boards, add, remove and reorder card fields (known ids or a custom
+one), and set the credentials path. Save writes the file in place and reloads;
+it refuses if the file changed on disk since the panel opened.
+
 Commands (`herdr-app do ...`, or bind them in `keys.json`): `jira.reload`,
-`jira.move:KEY:next` and `jira.move:KEY:prev`.
+`jira.settings`, `jira.move:KEY:next` and `jira.move:KEY:prev`.
 
 ## Develop
 

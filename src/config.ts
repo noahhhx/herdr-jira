@@ -2,7 +2,8 @@
 // parsed at the boundary into typed values. A dev.json next to the installed
 // main.js (written by `scripts/dev-load --fake`) is read instead when present.
 
-import { appHome, home, readTextFile } from "herdr";
+import { mkdir } from "fs/promises";
+import { appHome, home, readTextFile, writeTextFile } from "herdr";
 
 export interface Config {
   credentials: string;
@@ -52,12 +53,39 @@ export function parseConfig(text: string | null, source: string): Config {
   return { credentials, boards: boards as number[], card: card as string[] };
 }
 
-export async function loadConfig(): Promise<Config> {
+// The config as read from the file in use; `text` is the compare-and-swap snapshot saveConfig writes against.
+export interface LoadedConfig {
+  config: Config;
+  path: string;
+  text: string | null;
+}
+
+// Which file is in use (dev.json when present, else config.json) and its raw text.
+export async function locateConfig(): Promise<{ path: string; text: string | null }> {
   const dev = appHome() + "/mods/jira/dev.json";
   const devText = await readTextFile(dev);
-  if (devText !== null) return parseConfig(devText, dev);
+  if (devText !== null) return { path: dev, text: devText };
   const path = home() + "/.config/herdr-jira/config.json";
-  return parseConfig(await readTextFile(path), path);
+  return { path, text: await readTextFile(path) };
+}
+
+export async function loadConfig(): Promise<LoadedConfig> {
+  const { path, text } = await locateConfig();
+  return { config: parseConfig(text, path), path, text };
+}
+
+export const serializeConfig = (c: Config): string =>
+  JSON.stringify({ credentials: c.credentials, boards: c.boards, card: c.card }, null, 2) + "\n";
+
+// Validate by round-tripping through the parser, then write only if the file is still what we read.
+export async function saveConfig(loaded: { path: string; text: string | null }, next: Config): Promise<void> {
+  const text = serializeConfig(parseConfig(serializeConfig(next), loaded.path));
+  try {
+    await mkdir(loaded.path.slice(0, loaded.path.lastIndexOf("/")), { recursive: true });
+    await writeTextFile(loaded.path, text, loaded.text);
+  } catch (e) {
+    throw new ConfigError(`can't write ${loaded.path} (${(e as Error).message}); if it changed on disk, reopen settings`);
+  }
 }
 
 export async function loadCredentials(config: Config): Promise<Credentials> {

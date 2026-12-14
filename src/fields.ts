@@ -34,6 +34,9 @@ const FIELDS: Record<string, FieldDef> = {
   labels: generic("labels"),
 };
 
+// Ids with a built-in renderer, offered by the settings panel.
+export const KNOWN_FIELDS: string[] = Object.keys(FIELDS);
+
 const def = (id: string): FieldDef => (Object.hasOwn(FIELDS, id) ? FIELDS[id]! : generic(id));
 
 // Jira fields to request for a card layout; status is always needed to place cards.

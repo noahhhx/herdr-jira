@@ -4,11 +4,11 @@
 
 import { View, div } from "gpui-kit";
 import type { Context, Element } from "gpui-kit";
-import { h_flex, v_flex } from "gpui-base";
+import { Input, InputState, h_flex, v_flex } from "gpui-base";
 import { nextCommand } from "herdr";
-import { loadConfig, loadCredentials } from "./config";
+import { DEFAULT_CONFIG, loadConfig, loadCredentials, locateConfig, parseConfig, saveConfig } from "./config";
 import type { Config } from "./config";
-import { renderField, jiraFields } from "./fields";
+import { KNOWN_FIELDS, renderField, jiraFields } from "./fields";
 import { JiraClient } from "./jira";
 import type { Board, Card, Column, Sprint } from "./jira";
 import { theme } from "./theme";
@@ -25,7 +25,23 @@ interface Ready {
 }
 type State = { kind: "loading"; what: string } | { kind: "error"; message: string } | Ready;
 
+// The settings panel's working copy; edits replace it, Save writes it.
+interface Draft {
+  boards: number[];
+  card: string[];
+  available: Board[]; // every board of the project, fetched on open, so boards outside the config can be picked
+  boardsError: string | null; // why `available` couldn't be fetched
+  error: string | null;
+  saving: boolean;
+}
+
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const chip = (id: string, label: string, active: boolean, onClick: (cx: Context) => void) => {
+  const t = theme();
+  return div().id(id).px(8).py(3).rounded(6).cursor_pointer().flex_none()
+    .bg(active ? t.selected : t.raised).text_color(active ? t.foreground : t.muted)
+    .hover((h) => h.bg(t.hover)).on_click((_, cx) => onClick(cx)).child(label);
+};
 const remembered = (key: string): number | null => {
   const n = Number(localStorage.getItem(key));
   return Number.isInteger(n) && n > 0 ? n : null;
@@ -34,6 +50,11 @@ const remembered = (key: string): number | null => {
 export default class Jira extends View {
   private state: State = { kind: "loading", what: "Loading…" };
   private config: Config | null = null;
+  private settings: Draft | null = null; // null = board view
+  private settingsGen = 0; // bumped by every open/close; async work from an older panel is dropped
+  private snapshot: { path: string; text: string | null } | null = null; // the file the draft was read from
+  private credsInput!: InputState; // retained text state: created in init, never in render
+  private fieldInput!: InputState;
   private client: JiraClient | null = null;
   private gen = 0; // bumped by every load; a result from an older one is dropped
   private site = ""; // remembered board/sprint are per site, so the fake doesn't inherit real board ids
@@ -42,12 +63,15 @@ export default class Jira extends View {
   private lastSprint = () => `jira.sprint@${this.site}`;
 
   init(_props: unknown, cx: Context) {
+    this.credsInput = InputState.new({ placeholder: DEFAULT_CONFIG.credentials });
+    this.fieldInput = InputState.new({ placeholder: "customfield_10016" });
     this.reload(cx);
     cx.spawn(async (cx) => {
       for (;;) {
-        // "reload", "move KEY next|prev"
+        // "reload", "settings", "move KEY next|prev"
         const [cmd, key, dir] = (await nextCommand()).split(/[\s:]+/);
         if (cmd === "reload") this.reload(cx);
+        else if (cmd === "settings") this.openSettings(cx);
         else if (cmd === "move" && key && (dir === "next" || dir === "prev")) this.move(cx, key, dir === "next" ? 1 : -1);
         cx.notify();
       }
@@ -80,7 +104,7 @@ export default class Jira extends View {
   // Re-read config and credentials, then everything from the boards down.
   reload(cx: Context) {
     this.run(cx, "Loading boards…", async (gen) => {
-      this.config = await loadConfig();
+      this.config = (await loadConfig()).config;
       const creds = await loadCredentials(this.config);
       this.site = creds.site;
       this.client = new JiraClient(creds);
@@ -108,6 +132,107 @@ export default class Jira extends View {
     localStorage.setItem(this.lastBoard(), String(board.id));
     const cards = board.type === "scrum" && !sprint ? [] : await client.issues(board, sprint, jiraFields(this.config!.card));
     return { kind: "ready", boards, board, columns, sprints, sprint, cards, notice: null };
+  }
+
+  private draft(cx: Context, patch: Partial<Draft>, g = this.settingsGen) {
+    if (this.settings && g === this.settingsGen) this.settings = { ...this.settings, ...patch };
+    cx.notify();
+  }
+
+  // Open the panel on the file in use. A bad config or credentials file doesn't block it:
+  // that is when you need it, so the problem is shown and defaults fill the draft.
+  private openSettings(cx: Context) {
+    const g = ++this.settingsGen;
+    cx.spawn(async (cx) => {
+      const snapshot = await locateConfig();
+      if (g !== this.settingsGen) return;
+      this.snapshot = snapshot;
+      let config = DEFAULT_CONFIG;
+      let error: string | null = null;
+      try {
+        config = parseConfig(this.snapshot.text, this.snapshot.path);
+      } catch (e) {
+        error = messageOf(e);
+      }
+      this.credsInput.set_value(config.credentials);
+      this.fieldInput.set_value("");
+      this.settings = { boards: config.boards, card: config.card, available: [], boardsError: null, error, saving: false };
+      cx.notify();
+      try {
+        const creds = await loadCredentials(config);
+        const available = await new JiraClient(creds).listBoards(creds.project);
+        this.draft(cx, { available }, g);
+      } catch (e) {
+        this.draft(cx, { boardsError: messageOf(e) }, g);
+      }
+    });
+  }
+
+  private save(cx: Context) {
+    const d = this.settings;
+    const snapshot = this.snapshot;
+    if (!d || !snapshot || d.saving) return;
+    const g = this.settingsGen;
+    this.draft(cx, { saving: true, error: null });
+    cx.spawn(async (cx) => {
+      try {
+        await saveConfig(snapshot, { credentials: this.credsInput.value().trim(), boards: d.boards, card: d.card });
+        if (g === this.settingsGen) this.closeSettings(cx);
+        this.reload(cx);
+      } catch (e) {
+        this.draft(cx, { saving: false, error: messageOf(e) }, g);
+      }
+    });
+  }
+
+  private closeSettings(cx: Context) {
+    this.settingsGen++;
+    this.settings = null;
+    cx.notify();
+  }
+
+  private addField(cx: Context) {
+    const id = this.fieldInput.value().trim();
+    if (!id || !this.settings) return;
+    this.fieldInput.set_value("");
+    if (!this.settings.card.includes(id)) this.draft(cx, { card: [...this.settings.card, id] });
+  }
+
+  // Edit the settings panel, as one section per config key.
+  private settingsPanel(d: Draft): Element {
+    const t = theme();
+    const heading = (text: string) => div().text_color(t.muted).font_semibold().child(text);
+    const toggle = (b: number) => (d.boards.includes(b) ? d.boards.filter((x) => x !== b) : [...d.boards, b]);
+    const ids = [...d.available.map((b) => b.id), ...d.boards.filter((id) => !d.available.some((b) => b.id === id))];
+    const move = (i: number, step: number) => {
+      const card = [...d.card];
+      [card[i], card[i + step]] = [card[i + step]!, card[i]!];
+      return card;
+    };
+    const small = (id: string, label: string, enabled: boolean, onClick: (cx: Context) => void) =>
+      div().id(id).px(8).rounded(4).text_color(enabled ? t.foreground : t.dim)
+        .when(enabled, (e) => e.cursor_pointer().hover((h) => h.bg(t.hover)).on_click((_, cx) => onClick(cx))).child(label);
+    const row = (id: string, i: number) => // element ids by index: a config may repeat a field id
+      h_flex().gap(6).items_center().child(div().flex_1().text_color(t.foreground).child(id))
+        .child(small(`up-${i}`, "↑", i > 0, (cx) => this.draft(cx, { card: move(i, -1) })))
+        .child(small(`down-${i}`, "↓", i < d.card.length - 1, (cx) => this.draft(cx, { card: move(i, 1) })))
+        .child(small(`rm-${i}`, "✕", d.card.length > 1, (cx) => this.draft(cx, { card: d.card.filter((_, j) => j !== i) })));
+    const field = (state: InputState) => Input.new(state).px(8).py(4).rounded(6).bg(t.input).border_1().border_color(t.border).text_color(t.foreground);
+    const addable = KNOWN_FIELDS.filter((f) => !d.card.includes(f));
+    return v_flex().id("settings").size_full().bg(t.surface).p(10).gap(8).text_size(13).overflow_y_scroll()
+      .child(div().text_color(t.foreground).font_semibold().child("Settings"))
+      .child(heading("Boards"))
+      .child(d.boardsError ? div().text_color(t.blocked).child(d.boardsError) : h_flex().gap(6).items_center().flex_wrap()
+        .children(ids.map((id) => chip(`sb-${id}`, d.available.find((b) => b.id === id)?.name ?? `#${id}`, d.boards.includes(id), (cx) => this.draft(cx, { boards: toggle(id) }))))
+        .child(d.boards.length ? div() : div().text_color(t.muted).child("none selected: all boards in project")))
+      .child(heading("Card fields"))
+      .child(v_flex().gap(2).children(d.card.map(row)))
+      .child(h_flex().gap(6).items_center().flex_wrap().children(addable.map((f) => chip(`add-${f}`, `+ ${f}`, false, (cx) => this.draft(cx, { card: [...d.card, f] })))))
+      .child(h_flex().gap(6).items_center().child(div().flex_1().child(field(this.fieldInput))).child(this.button("add-custom", "Add", (cx) => this.addField(cx))))
+      .child(heading("Credentials file"))
+      .child(field(this.credsInput))
+      .when(!!d.error, (e) => e.child(div().text_color(t.blocked).child(d.error!)))
+      .child(h_flex().gap(6).child(this.button("save", d.saving ? "Saving…" : "Save", (cx) => this.save(cx))).child(this.button("cancel", "Cancel", (cx) => this.closeSettings(cx))));
   }
 
   private selectBoard(cx: Context, board: Board) {
@@ -155,24 +280,21 @@ export default class Jira extends View {
   render() {
     const t = theme();
     const root = v_flex().id("jira").size_full().bg(t.surface).p(10).gap(8).text_size(13);
+    if (this.settings) return this.settingsPanel(this.settings);
     const s = this.state;
     if (s.kind === "loading") return root.child(div().text_color(t.muted).child(s.what));
     if (s.kind === "error") {
       return root
         .child(div().text_color(t.blocked).font_semibold().child("Jira can't load"))
         .child(div().text_color(t.foreground).child(s.message))
-        .child(this.button("retry", "↻ Retry", (cx) => this.reload(cx)));
+        .child(h_flex().gap(6).child(this.button("retry", "↻ Retry", (cx) => this.reload(cx))).child(this.button("settings", "⚙", (cx) => this.openSettings(cx))));
     }
-
-    const chip = (id: string, label: string, active: boolean, onClick: (cx: Context) => void) =>
-      div().id(id).px(8).py(3).rounded(6).cursor_pointer().flex_none()
-        .bg(active ? t.selected : t.raised).text_color(active ? t.foreground : t.muted)
-        .hover((h) => h.bg(t.hover)).on_click((_, cx) => onClick(cx)).child(label);
 
     root.child(
       h_flex().gap(6).items_center()
         .children(s.boards.map((b) => chip(`board-${b.id}`, b.name, b.id === s.board.id, (cx) => this.selectBoard(cx, b))))
         .child(div().flex_1())
+        .child(this.button("settings", "⚙", (cx) => this.openSettings(cx)))
         .child(this.button("reload", "↻", (cx) => this.reload(cx))),
     );
     if (s.board.type === "scrum") {
