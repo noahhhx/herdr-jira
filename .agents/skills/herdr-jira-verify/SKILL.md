@@ -34,6 +34,11 @@ check alone.
 
 ## Rules
 
+- In herdr-app 0.1.15 a mod's `fetch` is refused for every URL ("is not
+  granted; add it to capabilities.network.hosts"), whatever `mod.json`
+  declares, although Herdr's AGENTS.md says network access is unrestricted.
+  `exec("curl", ...)` from `herdr` works, including to the local fake on
+  127.0.0.1:8737. Recheck `fetch` after a Herdr upgrade.
 - Herdr's `fetch` is not the web standard one. It returns
   `{status, ok, url, text(), json()}`, with no `Headers` or `Response`.
   Read `dist/gpui-kit.d.ts` for the real runtime surface.
