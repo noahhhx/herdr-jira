@@ -122,7 +122,15 @@ export class JiraClient {
   async issues(board: Board, sprint: Sprint | null, fields: string[]): Promise<Card[]> {
     const path = sprint ? `/rest/agile/1.0/sprint/${sprint.id}/issue` : `/rest/agile/1.0/board/${board.id}/issue`;
     const raw = await this.pages<Json>(path, { fields: fields.join(",") }, (p) => p.issues ?? []);
-    return raw.map((i) => ({ key: String(i.key), statusId: String(i.fields?.status?.id ?? ""), fields: i.fields ?? {} }));
+    return raw.map((i) => this.toCard(i));
+  }
+
+  private toCard(i: Json): Card {
+    return { key: String(i.key), statusId: String(i.fields?.status?.id ?? ""), fields: i.fields ?? {} };
+  }
+
+  async issue(key: string, fields: string[]): Promise<Card> {
+    return this.toCard(await this.request("GET", `/rest/api/3/issue/${encodeURIComponent(key)}`, { fields: fields.join(",") }));
   }
 
   async transitions(key: string): Promise<Transition[]> {

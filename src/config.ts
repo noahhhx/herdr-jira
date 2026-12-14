@@ -9,6 +9,7 @@ export interface Config {
   credentials: string;
   boards: number[];
   card: string[];
+  detail: string[];
 }
 
 export interface Credentials {
@@ -22,6 +23,7 @@ export const DEFAULT_CONFIG: Config = {
   credentials: "~/.config/herdr-jira/credentials.json",
   boards: [],
   card: ["key", "summary", "assignee", "priority"],
+  detail: ["summary", "status", "assignee", "reporter", "priority", "issuetype", "labels", "created", "updated", "description"],
 };
 
 export class ConfigError extends Error {}
@@ -43,14 +45,16 @@ export function parseConfig(text: string | null, source: string): Config {
   if (text === null) return DEFAULT_CONFIG;
   const raw = parseJson(text, source);
   const unknown = Object.keys(raw).filter((k) => !Object.hasOwn(DEFAULT_CONFIG, k));
-  if (unknown.length) throw new ConfigError(`${source}: unknown key "${unknown[0]}" (expected credentials, boards, card)`);
+  if (unknown.length) throw new ConfigError(`${source}: unknown key "${unknown[0]}" (expected credentials, boards, card, detail)`);
   const credentials = raw.credentials ?? DEFAULT_CONFIG.credentials;
   if (typeof credentials !== "string" || !credentials) throw new ConfigError(`${source}: "credentials" must be a file path`);
   const boards = raw.boards ?? DEFAULT_CONFIG.boards;
   if (!Array.isArray(boards) || !boards.every((b) => Number.isInteger(b) && (b as number) > 0)) throw new ConfigError(`${source}: "boards" must be an array of board ids (positive integers)`);
   const card = raw.card ?? DEFAULT_CONFIG.card;
   if (!Array.isArray(card) || !card.length || !card.every((f) => typeof f === "string" && f)) throw new ConfigError(`${source}: "card" must be a non-empty array of field ids`);
-  return { credentials, boards: boards as number[], card: card as string[] };
+  const detail = raw.detail ?? DEFAULT_CONFIG.detail;
+  if (!Array.isArray(detail) || !detail.length || !detail.every((f) => typeof f === "string" && f)) throw new ConfigError(`${source}: "detail" must be a non-empty array of field ids`);
+  return { credentials, boards: boards as number[], card: card as string[], detail: detail as string[] };
 }
 
 // The config as read from the file in use; `text` is the compare-and-swap snapshot saveConfig writes against.
@@ -75,7 +79,7 @@ export async function loadConfig(): Promise<LoadedConfig> {
 }
 
 export const serializeConfig = (c: Config): string =>
-  JSON.stringify({ credentials: c.credentials, boards: c.boards, card: c.card }, null, 2) + "\n";
+  JSON.stringify({ credentials: c.credentials, boards: c.boards, card: c.card, detail: c.detail }, null, 2) + "\n";
 
 // Validate by round-tripping through the parser, then write only if the file is still what we read.
 export async function saveConfig(loaded: { path: string; text: string | null }, next: Config): Promise<void> {

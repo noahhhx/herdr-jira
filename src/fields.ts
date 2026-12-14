@@ -6,6 +6,7 @@ import type { Card } from "./jira";
 
 interface FieldDef {
   jiraField: string;
+  label: string;
   render(value: unknown): string;
 }
 
@@ -22,22 +23,63 @@ export function renderGeneric(value: unknown): string {
   return "";
 }
 
-const generic = (jiraField: string): FieldDef => ({ jiraField, render: renderGeneric });
+interface AdfNode {
+  type?: string;
+  text?: string;
+  attrs?: Record<string, unknown>;
+  content?: AdfNode[];
+}
+
+const attr = (n: AdfNode, k: string) => (typeof n.attrs?.[k] === "string" ? (n.attrs[k] as string) : "");
+const blocks = (nodes: AdfNode[] | undefined, sep: string) => (nodes ?? []).map(adfText).filter(Boolean).join(sep);
+
+// Atlassian Document Format to plain text: blocks split by a blank line, list items by a line.
+function adfText(n: AdfNode): string {
+  switch (n.type) {
+    case "text": return n.text ?? "";
+    case "hardBreak": return "\n";
+    case "mention": return attr(n, "text");
+    case "emoji": return attr(n, "text") || attr(n, "shortName");
+    case "inlineCard": return attr(n, "url");
+    case "bulletList":
+    case "orderedList":
+      return (n.content ?? []).map((li, i) => (n.type === "orderedList" ? `${i + 1}. ` : "• ") + blocks(li.content, "\n").replaceAll("\n", "\n  ")).join("\n");
+    case "doc": case "blockquote": case "panel": case "expand": return blocks(n.content, "\n\n");
+    default: return blocks(n.content, "");
+  }
+}
+
+const renderDescription = (v: unknown) => (typeof v === "string" ? v : typeof v === "object" && v !== null ? adfText(v as AdfNode) : "");
+
+// "2026-12-14T09:30:00.000+0000" to "2026-12-14 09:30"; anything else as given.
+const renderDate = (v: unknown) => {
+  const s = renderGeneric(v);
+  return /^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(s) ? s.slice(0, 10) + " " + s.slice(11, 16) : s;
+};
+
+const generic = (jiraField: string, label: string): FieldDef => ({ jiraField, label, render: renderGeneric });
 
 const FIELDS: Record<string, FieldDef> = {
-  key: generic("key"),
-  summary: generic("summary"),
-  status: generic("status"),
-  assignee: { jiraField: "assignee", render: (v) => renderGeneric(v) || "Unassigned" },
-  priority: generic("priority"),
-  issuetype: generic("issuetype"),
-  labels: generic("labels"),
+  key: generic("key", "Key"),
+  summary: generic("summary", "Summary"),
+  status: generic("status", "Status"),
+  assignee: { jiraField: "assignee", label: "Assignee", render: (v) => renderGeneric(v) || "Unassigned" },
+  reporter: generic("reporter", "Reporter"),
+  priority: generic("priority", "Priority"),
+  issuetype: generic("issuetype", "Type"),
+  labels: generic("labels", "Labels"),
+  created: { jiraField: "created", label: "Created", render: renderDate },
+  updated: { jiraField: "updated", label: "Updated", render: renderDate },
+  description: { jiraField: "description", label: "Description", render: renderDescription },
 };
 
 // Ids with a built-in renderer, offered by the settings panel.
 export const KNOWN_FIELDS: string[] = Object.keys(FIELDS);
 
-const def = (id: string): FieldDef => (Object.hasOwn(FIELDS, id) ? FIELDS[id]! : generic(id));
+const def = (id: string): FieldDef => (Object.hasOwn(FIELDS, id) ? FIELDS[id]! : generic(id, id));
+
+// Row label for the detail overlay; custom ids show as-is.
+export const label = (id: string): string => def(id).label;
 
 // Jira fields to request for a card layout; status is always needed to place cards.
 export const jiraFields = (card: readonly string[]): string[] => [...new Set([...card.map((id) => def(id).jiraField), "status"])];

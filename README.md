@@ -4,7 +4,8 @@ A [herdr](https://github.com/topics/herdr) plugin for working with Jira so you c
 
 A bare board view: pick a board, pick a sprint, see its issues in the board's
 columns, and move an issue to another column by dragging its card, or to the neighbouring one with `‹` / `›`. `↻`
-reloads. The last board and sprint are remembered.
+reloads. Clicking a card opens an overlay with the issue's details; click outside it, `✕` or Esc closes it,
+and "Open in Jira" opens the issue in your browser. The last board and sprint are remembered.
 
 ## Configure
 
@@ -16,24 +17,29 @@ writes an example; format under Testing). Optional
 {
   "credentials": "~/.config/herdr-jira/credentials.json",
   "boards": [],
-  "card": ["key", "summary", "assignee", "priority"]
+  "card": ["key", "summary", "assignee", "priority"],
+  "detail": ["summary", "status", "assignee", "reporter", "priority", "issuetype", "labels", "created", "updated", "description"]
 }
 ```
 
 - `boards`: board ids to offer; empty means every board of the credentials' `project`.
 - `card`: the fields shown on each card, in order. Known ids: `key`, `summary`,
-  `status`, `assignee`, `priority`, `issuetype`, `labels`. Any other id, such as
-  `customfield_10016`, is requested from Jira and shown generically.
+  `status`, `assignee`, `reporter`, `priority`, `issuetype`, `labels`, `created`,
+  `updated`, `description`. Any other id, such as `customfield_10016`, is
+  requested from Jira and shown generically.
+- `detail`: the fields shown in the issue overlay, in order, from the same ids.
+  `description` is rendered from Atlassian Document Format to plain text.
+  Key and summary are always in the overlay's header. Empty values are skipped.
 
 An invalid config shows the problem in the mod instead of the board.
 
 The ⚙ button (or `jira.settings`) opens a settings panel that edits this file:
-toggle boards, add, remove and reorder card fields (known ids or a custom
+toggle boards, add, remove and reorder card and detail fields (known ids or a custom
 one), and set the credentials path. Save writes the file in place and reloads;
 it refuses if the file changed on disk since the panel opened.
 
 Commands (`herdr-app do ...`, or bind them in `keys.json`): `jira.reload`,
-`jira.settings`, `jira.move:KEY:next` and `jira.move:KEY:prev`.
+`jira.settings`, `jira.open:KEY` (the issue overlay), `jira.move:KEY:next` and `jira.move:KEY:prev`.
 
 ## Develop
 

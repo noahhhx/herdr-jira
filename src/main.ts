@@ -3,12 +3,12 @@
 // into dist/main.js and installs it as ~/.config/herdr-app/mods/jira.
 
 import { View, div } from "gpui-kit";
-import type { Context, Element, Point, Size } from "gpui-kit";
+import type { Context, Element, FocusHandle, Point, Size } from "gpui-kit";
 import { Input, InputState, h_flex, v_flex } from "gpui-base";
 import { nextCommand } from "herdr";
 import { DEFAULT_CONFIG, loadConfig, loadCredentials, locateConfig, parseConfig, saveConfig } from "./config";
 import type { Config } from "./config";
-import { KNOWN_FIELDS, renderField, jiraFields } from "./fields";
+import { KNOWN_FIELDS, jiraFields, label, renderField } from "./fields";
 import { JiraClient } from "./jira";
 import type { Board, Card, Column, Sprint } from "./jira";
 import { theme } from "./theme";
@@ -29,10 +29,22 @@ type State = { kind: "loading"; what: string } | { kind: "error"; message: strin
 interface Draft {
   boards: number[];
   card: string[];
+  detail: string[];
   available: Board[]; // every board of the project, fetched on open, so boards outside the config can be picked
   boardsError: string | null; // why `available` couldn't be fetched
   error: string | null;
   saving: boolean;
+}
+
+type FieldList = "card" | "detail";
+const LISTS: [FieldList, string][] = [["card", "Card fields"], ["detail", "Detail fields"]];
+const CLICK_SLOP = 4; // px a press may move and still be a click
+
+type DetailView = { kind: "loading" } | { kind: "error"; message: string } | { kind: "ready"; card: Card };
+interface Detail {
+  key: string;
+  gen: number; // bumped by every open; a result for an older one is dropped
+  view: DetailView;
 }
 
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -54,25 +66,30 @@ export default class Jira extends View {
   private settingsGen = 0; // bumped by every open/close; async work from an older panel is dropped
   private snapshot: { path: string; text: string | null } | null = null; // the file the draft was read from
   private credsInput!: InputState; // retained text state: created in init, never in render
-  private fieldInput!: InputState;
+  private fieldInput!: Record<FieldList, InputState>;
   private client: JiraClient | null = null;
   private gen = 0; // bumped by every load; a result from an older one is dropped
-  private drag: { key: string; from: number; over: number; grab: Point; size: Size; at: Point | null } | null = null; // a card being dragged, the column under the pointer, and the pointer in the root
+  private drag: { key: string; from: number; over: number; grab: Point; size: Size; press: Point; at: Point | null } | null = null; // a card being dragged, the column under the pointer, the pointer in the root; `press` tells a click from a drag
+  private detail: Detail | null = null; // the issue shown over the board
+  private detailGen = 0;
+  private detailFocus!: FocusHandle; // so Esc reaches the overlay
   private site = ""; // remembered board/sprint are per site, so the fake doesn't inherit real board ids
 
   private lastBoard = () => `jira.board@${this.site}`;
   private lastSprint = () => `jira.sprint@${this.site}`;
 
   init(_props: unknown, cx: Context) {
+    this.detailFocus = cx.focus_handle();
     this.credsInput = InputState.new({ placeholder: DEFAULT_CONFIG.credentials });
-    this.fieldInput = InputState.new({ placeholder: "customfield_10016" });
+    this.fieldInput = { card: InputState.new({ placeholder: "customfield_10016" }), detail: InputState.new({ placeholder: "customfield_10016" }) };
     this.reload(cx);
     cx.spawn(async (cx) => {
       for (;;) {
-        // "reload", "settings", "move KEY next|prev"
+        // "reload", "settings", "open KEY", "move KEY next|prev"
         const [cmd, key, dir] = (await nextCommand()).split(/[\s:]+/);
         if (cmd === "reload") this.reload(cx);
         else if (cmd === "settings") this.openSettings(cx);
+        else if (cmd === "open" && key) this.openDetail(cx, key);
         else if (cmd === "move" && key && (dir === "next" || dir === "prev")) this.moveBy(cx, key, dir === "next" ? 1 : -1);
         cx.notify();
       }
@@ -144,6 +161,7 @@ export default class Jira extends View {
   // Open the panel on the file in use. A bad config or credentials file doesn't block it:
   // that is when you need it, so the problem is shown and defaults fill the draft.
   private openSettings(cx: Context) {
+    this.detail = null;
     const g = ++this.settingsGen;
     cx.spawn(async (cx) => {
       const snapshot = await locateConfig();
@@ -157,8 +175,8 @@ export default class Jira extends View {
         error = messageOf(e);
       }
       this.credsInput.set_value(config.credentials);
-      this.fieldInput.set_value("");
-      this.settings = { boards: config.boards, card: config.card, available: [], boardsError: null, error, saving: false };
+      for (const [list] of LISTS) this.fieldInput[list].set_value("");
+      this.settings = { boards: config.boards, card: config.card, detail: config.detail, available: [], boardsError: null, error, saving: false };
       cx.notify();
       try {
         const creds = await loadCredentials(config);
@@ -178,7 +196,7 @@ export default class Jira extends View {
     this.draft(cx, { saving: true, error: null });
     cx.spawn(async (cx) => {
       try {
-        await saveConfig(snapshot, { credentials: this.credsInput.value().trim(), boards: d.boards, card: d.card });
+        await saveConfig(snapshot, { credentials: this.credsInput.value().trim(), boards: d.boards, card: d.card, detail: d.detail });
         if (g === this.settingsGen) this.closeSettings(cx);
         this.reload(cx);
       } catch (e) {
@@ -193,11 +211,105 @@ export default class Jira extends View {
     cx.notify();
   }
 
-  private addField(cx: Context) {
-    const id = this.fieldInput.value().trim();
+  private addField(cx: Context, list: FieldList) {
+    const id = this.fieldInput[list].value().trim();
     if (!id || !this.settings) return;
-    this.fieldInput.set_value("");
-    if (!this.settings.card.includes(id)) this.draft(cx, { card: [...this.settings.card, id] });
+    this.fieldInput[list].set_value("");
+    if (!this.settings[list].includes(id)) this.draft(cx, { [list]: [...this.settings[list], id] });
+  }
+
+  // Show the issue over the board and fetch its detail fields.
+  private openDetail(cx: Context, key: string) {
+    const client = this.client;
+    const config = this.config;
+    if (!client || !config || !this.ready()) return;
+    const gen = ++this.detailGen;
+    this.detail = { key, gen, view: { kind: "loading" } };
+    this.detailFocus.focus();
+    cx.notify();
+    cx.spawn(async (cx) => {
+      let view: DetailView;
+      try {
+        view = { kind: "ready", card: await client.issue(key, jiraFields(config.detail)) };
+      } catch (e) {
+        view = { kind: "error", message: messageOf(e) };
+      }
+      if (this.detail?.gen !== gen) return;
+      this.detail = { key, gen, view };
+      cx.notify();
+    });
+  }
+
+  private closeDetail(cx: Context) {
+    this.detail = null;
+    cx.notify();
+  }
+
+  // Key and summary are in the header, so their rows are skipped.
+  private detailRows(card: Card): Element {
+    const t = theme();
+    const rows = this.config!.detail.filter((id) => id !== "key" && id !== "summary").map((id) => ({ id, text: renderField(id, card) })).filter((r) => r.text);
+    return v_flex().gap(8).children(rows.map((r) => r.id === "description"
+      ? v_flex().gap(2).child(div().text_color(t.muted).child(label(r.id))).child(div().text_color(t.foreground).child(r.text))
+      : h_flex().gap(8).items_start().child(div().w(96).flex_none().text_color(t.muted).child(label(r.id))).child(div().flex_1().min_w_0().text_color(t.foreground).child(r.text))));
+  }
+
+  // A dimmed layer over the board with a centered panel: header, then a row per configured detail field.
+  // Herdr's window.open_dialog needs a ShellRoot window, so this is drawn in the pane instead.
+  private detailOverlay(d: Detail): Element {
+    const t = theme();
+    const v = d.view;
+    const card = v.kind === "ready" ? v.card : this.ready()?.cards.find((c) => c.key === d.key);
+    const body = v.kind === "loading" ? div().text_color(t.muted).child("Loading…")
+      : v.kind === "error" ? div().text_color(t.blocked).child(v.message)
+      : this.detailRows(v.card);
+    const panel = v_flex().id("detail").track_focus(this.detailFocus).w("85%").max_w(640).max_h("85%").gap(8).p(12).rounded(8)
+      .bg(t.surface).border_1().border_color(t.border).shadow_lg().text_size(13)
+      .on_key_down((e, cx) => { if (e.key === "escape") this.closeDetail(cx); })
+      .on_mouse_down("left", (_, cx) => cx.stop_propagation())
+      .on_mouse_up("left", (_, cx) => cx.stop_propagation())
+      .child(
+        h_flex().gap(8).items_center()
+          .child(div().flex_none().text_color(t.muted).font_semibold().child(d.key))
+          .child(div().flex_1().min_w_0().text_color(t.foreground).font_semibold().child(card ? renderField("summary", card) : ""))
+          .child(this.button("detail-open", "Open in Jira", (cx) => cx.open_url(`${this.site}/browse/${d.key}`)))
+          .child(this.button("detail-close", "✕", (cx) => this.closeDetail(cx))),
+      )
+      .child(v_flex().id("detail-body").flex_1().min_h_0().overflow_y_scroll().child(body));
+    return div().id("detail-backdrop").absolute().inset(0).flex().items_center().justify_center().bg("#000000aa")
+      .on_mouse_down("left", (_, cx) => { cx.stop_propagation(); this.closeDetail(cx); })
+      .on_mouse_up("left", (_, cx) => cx.stop_propagation())
+      .child(panel);
+  }
+
+  // One reorderable list of field ids, bound to a config key.
+  private fieldSection(d: Draft, list: FieldList, title: string): Element {
+    const t = theme();
+    const ids = d[list];
+    const move = (i: number, step: number) => {
+      const next = [...ids];
+      [next[i], next[i + step]] = [next[i + step]!, next[i]!];
+      return next;
+    };
+    const small = (id: string, text: string, enabled: boolean, onClick: (cx: Context) => void) =>
+      div().id(id).px(8).rounded(4).text_color(enabled ? t.foreground : t.dim)
+        .when(enabled, (e) => e.cursor_pointer().hover((h) => h.bg(t.hover)).on_click((_, cx) => onClick(cx))).child(text);
+    const row = (id: string, i: number) => // element ids by index: a config may repeat a field id
+      h_flex().gap(6).items_center().child(div().flex_1().text_color(t.foreground).child(id))
+        .child(small(`up-${list}-${i}`, "↑", i > 0, (cx) => this.draft(cx, { [list]: move(i, -1) })))
+        .child(small(`down-${list}-${i}`, "↓", i < ids.length - 1, (cx) => this.draft(cx, { [list]: move(i, 1) })))
+        .child(small(`rm-${list}-${i}`, "✕", ids.length > 1, (cx) => this.draft(cx, { [list]: ids.filter((_, j) => j !== i) })));
+    const addable = KNOWN_FIELDS.filter((f) => !ids.includes(f));
+    return v_flex().gap(8)
+      .child(div().text_color(t.muted).font_semibold().child(title))
+      .child(v_flex().gap(2).children(ids.map(row)))
+      .child(h_flex().gap(6).items_center().flex_wrap().children(addable.map((f) => chip(`add-${list}-${f}`, `+ ${f}`, false, (cx) => this.draft(cx, { [list]: [...ids, f] })))))
+      .child(h_flex().gap(6).items_center().child(div().flex_1().child(this.textField(this.fieldInput[list]))).child(this.button(`add-custom-${list}`, "Add", (cx) => this.addField(cx, list))));
+  }
+
+  private textField(state: InputState): Element {
+    const t = theme();
+    return Input.new(state).px(8).py(4).rounded(6).bg(t.input).border_1().border_color(t.border).text_color(t.foreground);
   }
 
   // Edit the settings panel, as one section per config key.
@@ -206,33 +318,15 @@ export default class Jira extends View {
     const heading = (text: string) => div().text_color(t.muted).font_semibold().child(text);
     const toggle = (b: number) => (d.boards.includes(b) ? d.boards.filter((x) => x !== b) : [...d.boards, b]);
     const ids = [...d.available.map((b) => b.id), ...d.boards.filter((id) => !d.available.some((b) => b.id === id))];
-    const move = (i: number, step: number) => {
-      const card = [...d.card];
-      [card[i], card[i + step]] = [card[i + step]!, card[i]!];
-      return card;
-    };
-    const small = (id: string, label: string, enabled: boolean, onClick: (cx: Context) => void) =>
-      div().id(id).px(8).rounded(4).text_color(enabled ? t.foreground : t.dim)
-        .when(enabled, (e) => e.cursor_pointer().hover((h) => h.bg(t.hover)).on_click((_, cx) => onClick(cx))).child(label);
-    const row = (id: string, i: number) => // element ids by index: a config may repeat a field id
-      h_flex().gap(6).items_center().child(div().flex_1().text_color(t.foreground).child(id))
-        .child(small(`up-${i}`, "↑", i > 0, (cx) => this.draft(cx, { card: move(i, -1) })))
-        .child(small(`down-${i}`, "↓", i < d.card.length - 1, (cx) => this.draft(cx, { card: move(i, 1) })))
-        .child(small(`rm-${i}`, "✕", d.card.length > 1, (cx) => this.draft(cx, { card: d.card.filter((_, j) => j !== i) })));
-    const field = (state: InputState) => Input.new(state).px(8).py(4).rounded(6).bg(t.input).border_1().border_color(t.border).text_color(t.foreground);
-    const addable = KNOWN_FIELDS.filter((f) => !d.card.includes(f));
     return v_flex().id("settings").size_full().bg(t.surface).p(10).gap(8).text_size(13).overflow_y_scroll()
       .child(div().text_color(t.foreground).font_semibold().child("Settings"))
       .child(heading("Boards"))
       .child(d.boardsError ? div().text_color(t.blocked).child(d.boardsError) : h_flex().gap(6).items_center().flex_wrap()
         .children(ids.map((id) => chip(`sb-${id}`, d.available.find((b) => b.id === id)?.name ?? `#${id}`, d.boards.includes(id), (cx) => this.draft(cx, { boards: toggle(id) }))))
         .child(d.boards.length ? div() : div().text_color(t.muted).child("none selected: all boards in project")))
-      .child(heading("Card fields"))
-      .child(v_flex().gap(2).children(d.card.map(row)))
-      .child(h_flex().gap(6).items_center().flex_wrap().children(addable.map((f) => chip(`add-${f}`, `+ ${f}`, false, (cx) => this.draft(cx, { card: [...d.card, f] })))))
-      .child(h_flex().gap(6).items_center().child(div().flex_1().child(field(this.fieldInput))).child(this.button("add-custom", "Add", (cx) => this.addField(cx))))
+      .children(LISTS.map(([list, title]) => this.fieldSection(d, list, title)))
       .child(heading("Credentials file"))
-      .child(field(this.credsInput))
+      .child(this.textField(this.credsInput))
       .when(!!d.error, (e) => e.child(div().text_color(t.blocked).child(d.error!)))
       .child(h_flex().gap(6).child(this.button("save", d.saving ? "Saving…" : "Save", (cx) => this.save(cx))).child(this.button("cancel", "Cancel", (cx) => this.closeSettings(cx))));
   }
@@ -330,6 +424,7 @@ export default class Jira extends View {
     if (d?.at && lifted) {
       root.child(this.cardBody(lifted).absolute().left(d.at.x - d.grab.x).top(d.at.y - d.grab.y).w(d.size.width).shadow_lg().border_color(t.selected));
     }
+    if (this.detail) root.child(this.detailOverlay(this.detail));
     return root;
   }
 
@@ -356,12 +451,13 @@ export default class Jira extends View {
         this.drag = { ...this.drag, over: index };
         cx.notify();
       })
-      .on_mouse_up("left", (_, cx) => {
+      .on_mouse_up("left", (e, cx) => {
         const d = this.drag;
         if (!d) return;
         this.drag = null;
         cx.notify();
-        if (d.from !== index) this.move(cx, d.key, index);
+        if (Math.hypot(e.position.x - d.press.x, e.position.y - d.press.y) < CLICK_SLOP) this.openDetail(cx, d.key);
+        else if (d.from !== index) this.move(cx, d.key, index);
       })
       .child(div().text_color(t.muted).font_semibold().child(`${col.name} · ${cards.length}`))
       .child(v_flex().id(`col-${index}-cards`).flex_1().min_h_0().gap(6).overflow_y_scroll().children(cards.map((c) => this.card(s, c, index))));
@@ -388,7 +484,7 @@ export default class Jira extends View {
       .when(!!this.drag, (e) => e.cursor_grabbing()).when(!this.drag, (e) => e.cursor_grab())
       .on_mouse_down("left", (e, cx) => {
         if (!e.local_position || !e.bounds) return;
-        this.drag = { key: card.key, from: column, over: column, grab: e.local_position, size: { width: e.bounds.width, height: e.bounds.height }, at: null };
+        this.drag = { key: card.key, from: column, over: column, grab: e.local_position, size: { width: e.bounds.width, height: e.bounds.height }, press: e.position, at: null };
         cx.notify();
       })
       .child(h_flex().justify_end().gap(4).child(arrow("‹", -1)).child(arrow("›", 1)));
