@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Make the assets for release TAG (vX.Y.Z) in dist/: jira-TAG.zip, holding the
+# jira/ mod folder and LICENSE, and notes.md, the TAG section of CHANGELOG.md.
+# Fails when package.json's version or CHANGELOG.md disagrees with TAG.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+tag=${1:?usage: scripts/release-assets vX.Y.Z}
+version=${tag#v}
+pkg=$(node -p 'require("./package.json").version')
+if [[ $pkg != "$version" ]]; then
+  echo "tag $tag does not match package.json version $pkg" >&2
+  exit 1
+fi
+
+mkdir -p dist
+# The lines after "## [X.Y.Z]" up to the next "## " heading.
+awk -v h="## [$version]" 'index($0, h) == 1 { on = 1; next } on && /^## / { exit } on && !/^\[[^]]*\]: /' CHANGELOG.md >dist/notes.md
+if ! grep -q '[^[:space:]]' dist/notes.md; then
+  echo "CHANGELOG.md has no section for $version" >&2
+  exit 1
+fi
+
+rm -f "dist/jira-$tag.zip"
+(cd mods && zip -qr "../dist/jira-$tag.zip" jira/main.js jira/mod.json)
+zip -qj "dist/jira-$tag.zip" LICENSE
+echo "dist/jira-$tag.zip dist/notes.md"

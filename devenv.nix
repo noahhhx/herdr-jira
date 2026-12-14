@@ -8,8 +8,8 @@
     npm.install.enable = true;
   };
 
-  # jq: scripts/dev-load parses herdr-app JSON.
-  packages = [ pkgs.jq ];
+  # jq: scripts/dev-load parses herdr-app JSON. zip: scripts/release-assets.
+  packages = [ pkgs.jq pkgs.zip ];
 
   enterTest = ''
     npm run build

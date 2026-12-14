@@ -10,10 +10,52 @@ Right-click a card for a menu (open details, send to agent, show agent, open in 
 Below the sprints, a filter row has one group of toggle chips per configured filter field (assignee by default):
 select values to show only matching cards, with `Clear` to reset. Columns then count `shown / total`.
 
+## Install
+
+Requires the Herdr desktop app (tested on 0.1.15, on Linux), `curl`, and a Jira Cloud site
+with an API token. This is an early release (0.0.x): expect rough edges.
+
+With [herdr-pkg](https://github.com/manastalukdar/herdr-pkg), which also handles
+updates:
+
+```sh
+python3 ~/.config/herdr-app/mods/pkg/pkg.py install noahhhx/herdr-jira --yes
+# or stay on one release:
+python3 ~/.config/herdr-app/mods/pkg/pkg.py install noahhhx/herdr-jira --ref v0.0.1 --yes
+```
+
+By hand: copy `mods/jira/` from this repo (or the `jira/` folder in a
+[release](https://github.com/noahhhx/herdr-jira/releases) zip) to
+`~/.config/herdr-app/mods/jira/`, then run `herdr-app check ~/.config/herdr-app/mods/jira`.
+
+Then create `~/.config/herdr-jira/credentials.json` with an
+[API token](https://id.atlassian.com/manage-profile/security/api-tokens) and the
+project key whose boards you want, and make it readable only by you:
+
+```sh
+mkdir -p ~/.config/herdr-jira
+cat > ~/.config/herdr-jira/credentials.json <<'JSON'
+{"site": "https://x.atlassian.net", "email": "you@example.com", "token": "...", "project": "KEY"}
+JSON
+chmod 600 ~/.config/herdr-jira/credentials.json
+```
+
+Open it with `herdr-app do tab.new --name Jira --mod jira`. Optional settings are
+under [Configure](#configure).
+
+What the mod does on your machine:
+
+- It reaches your Jira site by running `curl`. It reads your credentials and
+  `~/.config/herdr-jira/config.json`, and the settings panel writes that config file.
+- It keeps your token in a curl config file at `/run/user/<uid>/herdr-jira/curl-auth.conf`
+  (mode 600), set up with `id`, `mkdir` and `chmod`. The file stays until you log out.
+  If it can't write the file, it passes the token in curl's arguments instead.
+- "Send to agent" runs `sh`, `test` and `hc`, and starts the agent command you configure.
+
 ## Configure
 
-Credentials live in `~/.config/herdr-jira/credentials.json` (`scripts/creds-init`
-writes an example; format under Testing). Optional
+Credentials live in `~/.config/herdr-jira/credentials.json` (format under [Install](#install); `scripts/creds-init`
+in a clone writes an example). Optional
 `~/.config/herdr-jira/config.json`, with these defaults:
 
 ```json
