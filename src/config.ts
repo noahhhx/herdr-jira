@@ -128,7 +128,7 @@ export async function saveConfig(loaded: { path: string; text: string | null }, 
 export async function loadCredentials(config: Config): Promise<Credentials> {
   const path = expand(config.credentials);
   const text = await readTextFile(path);
-  if (text === null) throw new ConfigError(`credentials file not found: ${path} (create it with scripts/creds-init)`);
+  if (text === null) throw new ConfigError(`credentials file not found: ${path} (see Install in the herdr-jira README)`);
   const raw = parseJson(text, path);
   const field = (k: string): string => {
     const v = raw[k];

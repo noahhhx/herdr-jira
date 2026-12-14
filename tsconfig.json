@@ -1,7 +1,7 @@
 {
-  // dist/gpui-kit.d.ts declares Herdr's built-in modules. `herdr-app check`
+  // mods/jira/gpui-kit.d.ts declares Herdr's built-in modules. `herdr-app check`
   // writes it, from the running app's version, on every scripts/dev-load.
-  "include": ["src/**/*.ts", "dist/gpui-kit.d.ts"],
+  "include": ["src/**/*.ts", "mods/jira/gpui-kit.d.ts"],
   "compilerOptions": {
     "target": "ES2022",
     "module": "ES2022",

@@ -30,8 +30,8 @@ dest=$app_home/mods/jira
 tab_name="jira dev"
 
 npm run --silent build
-# check also writes dist/gpui-kit.d.ts, which the type-check reads.
-herdr-app check dist
+# check also writes mods/jira/gpui-kit.d.ts (gitignored), which the type-check reads.
+herdr-app check mods/jira
 npm run --silent typecheck
 
 mkdir -p "$dest"
@@ -47,7 +47,7 @@ else
   rm -f "$dest/dev.json" "$dest/dev-credentials.json"
 fi
 
-cp dist/mod.json dist/main.js "$dest/"
+cp mods/jira/mod.json mods/jira/main.js "$dest/"
 
 herdr-app check "$dest"
 errors=$(herdr-app status | jq -c '.errors')
@@ -70,4 +70,5 @@ else
 fi
 # Let the view settle (async work, reload) before the shot.
 sleep 3
+mkdir -p "$repo/dist"
 herdr-app shot "$repo/dist/jira-shot.png"

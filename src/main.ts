@@ -1,6 +1,6 @@
 // The Jira mod: pick a board and sprint, see its issues in the board's
 // columns, move one to another column. scripts/dev-load bundles this
-// into dist/main.js and installs it as ~/.config/herdr-app/mods/jira.
+// into mods/jira/main.js and installs it as ~/.config/herdr-app/mods/jira.
 
 import { View, div } from "gpui-kit";
 import type { Color, Context, Element, FocusHandle, Point, Size } from "gpui-kit";

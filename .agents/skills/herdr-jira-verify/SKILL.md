@@ -7,17 +7,17 @@ description: Build herdr-jira, hot-load it into the Herdr window running on this
 
 herdr-jira is a Herdr app mod written in TypeScript. Herdr only runs
 JavaScript, so `build.mjs` bundles `src/main.ts` with esbuild into
-`dist/main.js`. Herdr's built-in modules (`gpui-kit`, `gpui-base`,
+`mods/jira/main.js`, the committed mod folder. Herdr's built-in modules (`gpui-kit`, `gpui-base`,
 `herdr`, ...) stay imports, because the runtime provides them.
-`scripts/dev-load` installs `dist/` into `~/.config/herdr-app/mods/jira`
+`scripts/dev-load` installs `mods/jira/` into `~/.config/herdr-app/mods/jira`
 (or `$HERDR_APP_HOME/mods/jira`), and the running app hot-reloads it. The
 script enters the devenv shell itself when `npm` or `node_modules` is
 missing.
 
 ## Loop
 
-1. Run `scripts/dev-load`. It bundles, runs `herdr-app check dist` (which
-   also writes `dist/gpui-kit.d.ts`, the type declarations of the running
+1. Run `scripts/dev-load`. It bundles, runs `herdr-app check mods/jira` (which
+   also writes the gitignored `mods/jira/gpui-kit.d.ts`, the type declarations of the running
    app), type-checks with `tsc`, installs, checks the installed copy, and
    fails if `herdr-app status` lists errors. A passing check only proves
    the first render, not async work.
@@ -41,7 +41,7 @@ check alone.
   127.0.0.1:8737. Recheck `fetch` after a Herdr upgrade.
 - Herdr's `fetch` is not the web standard one. It returns
   `{status, ok, url, text(), json()}`, with no `Headers` or `Response`.
-  Read `dist/gpui-kit.d.ts` for the real runtime surface.
+  Read `mods/jira/gpui-kit.d.ts` for the real runtime surface.
 - Herdr freezes `Object.prototype`, so assigning a property it already
   has (`o.toString = …`, or `Object.assign` with a `toString`) throws
   `'toString' is read-only`. Effect 4 fails this way at load time. Before
@@ -62,4 +62,4 @@ check alone.
   save keeps the old version running, so a screen that still works is not
   proof that the edit worked.
 - API reference: `~/.config/herdr-app/AGENTS.md` (the Mods section) and
-  `dist/gpui-kit.d.ts`. `herdr-app --skill` covers driving the window.
+  `mods/jira/gpui-kit.d.ts`. `herdr-app --skill` covers driving the window.

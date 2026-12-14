@@ -1,4 +1,7 @@
 /dist
+# Written by `herdr-app check`; not part of the shipped mod.
+/mods/jira/gpui-kit.d.ts
+/mods/jira/jsconfig.json
 /node_modules
 .devenv*
 devenv.local.nix

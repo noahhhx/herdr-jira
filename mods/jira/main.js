@@ -1,0 +1,1324 @@
+// src/main.ts
+import { View, div } from "gpui-kit";
+import { Input, InputState, Textarea, TextareaState, h_flex, v_flex } from "gpui-base";
+import { exec as exec2, hc, knownAgents, nextCommand, notify, panes, pickFolder, run, spaces, terminals } from "herdr";
+
+// src/fields.ts
+function renderGeneric(value) {
+  if (value === null || value === void 0) return "";
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  if (Array.isArray(value)) return value.map(renderGeneric).filter(Boolean).join(", ");
+  if (typeof value === "object") {
+    const o = value;
+    for (const k of ["displayName", "name", "value"]) if (typeof o[k] === "string") return o[k];
+  }
+  return "";
+}
+var attr = (n, k) => typeof n.attrs?.[k] === "string" ? n.attrs[k] : "";
+var blocks = (nodes, sep) => (nodes ?? []).map(adfText).filter(Boolean).join(sep);
+function adfText(n) {
+  switch (n.type) {
+    case "text":
+      return n.text ?? "";
+    case "hardBreak":
+      return "\n";
+    case "mention":
+      return attr(n, "text");
+    case "emoji":
+      return attr(n, "text") || attr(n, "shortName");
+    case "inlineCard":
+      return attr(n, "url");
+    case "bulletList":
+    case "orderedList":
+      return (n.content ?? []).map((li, i) => (n.type === "orderedList" ? `${i + 1}. ` : "\u2022 ") + blocks(li.content, "\n").replaceAll("\n", "\n  ")).join("\n");
+    case "doc":
+    case "blockquote":
+    case "panel":
+    case "expand":
+      return blocks(n.content, "\n\n");
+    default:
+      return blocks(n.content, "");
+  }
+}
+var renderDescription = (v) => typeof v === "string" ? v : typeof v === "object" && v !== null ? adfText(v) : "";
+var descriptionOf = (card) => renderDescription(card.fields.description);
+function textToAdf(text2) {
+  const paras = text2.replace(/\r\n?/g, "\n").split(/\n[ \t]*\n\s*/).map((p) => p.replace(/^\n+|\s+$/g, "")).filter((p) => p.trim());
+  if (!paras.length) return null;
+  return {
+    version: 1,
+    type: "doc",
+    content: paras.map((p) => ({
+      type: "paragraph",
+      content: p.split("\n").flatMap((line, i) => [...i ? [{ type: "hardBreak" }] : [], ...line ? [{ type: "text", text: line }] : []])
+    }))
+  };
+}
+var renderDate = (v) => {
+  const s = renderGeneric(v);
+  return /^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(s) ? s.slice(0, 10) + " " + s.slice(11, 16) : s;
+};
+function parseComments(v) {
+  const list = typeof v === "object" && v !== null ? v.comments : void 0;
+  if (!Array.isArray(list)) return [];
+  return list.filter((c) => typeof c === "object" && c !== null).map((c) => ({ author: renderGeneric(c.author) || "Unknown", created: renderDate(c.created), body: renderDescription(c.body) }));
+}
+var generic = (jiraField, label2) => ({ jiraField, label: label2, render: renderGeneric });
+var FIELDS = {
+  key: generic("key", "Key"),
+  summary: generic("summary", "Summary"),
+  status: generic("status", "Status"),
+  assignee: { jiraField: "assignee", label: "Assignee", render: (v) => renderGeneric(v) || "Unassigned" },
+  reporter: generic("reporter", "Reporter"),
+  priority: generic("priority", "Priority"),
+  issuetype: generic("issuetype", "Type"),
+  labels: generic("labels", "Labels"),
+  created: { jiraField: "created", label: "Created", render: renderDate },
+  updated: { jiraField: "updated", label: "Updated", render: renderDate },
+  description: { jiraField: "description", label: "Description", render: renderDescription },
+  comment: { jiraField: "comment", label: "Comments", render: (v) => {
+    const n = parseComments(v).length;
+    return n ? `${n} comment${n === 1 ? "" : "s"}` : "";
+  } }
+};
+var commentsOf = (card) => parseComments(card.fields.comment);
+var KNOWN_FIELDS = Object.keys(FIELDS);
+var def = (id) => Object.hasOwn(FIELDS, id) ? FIELDS[id] : generic(id, id);
+var label = (id) => def(id).label;
+var jiraFields = (card) => [.../* @__PURE__ */ new Set([...card.map((id) => def(id).jiraField), "status"])];
+function filterValues(id, card) {
+  const raw = card.fields[def(id).jiraField];
+  const values = Array.isArray(raw) ? raw.map(renderGeneric).filter(Boolean) : [renderField(id, card)].filter(Boolean);
+  return values.length ? values : ["None"];
+}
+function renderField(id, card) {
+  const d = def(id);
+  return d.render(d.jiraField === "key" ? card.key : card.fields[d.jiraField]);
+}
+
+// src/agent.ts
+var HEADER_FIELDS = /* @__PURE__ */ new Set(["key", "summary"]);
+function buildTask(card, site, context, prompt, extra) {
+  const parts = [prompt.trim()];
+  let group = [`Jira issue ${card.key}: ${renderField("summary", card)}`, `Link: ${site}/browse/${card.key}`];
+  const flush = () => {
+    if (group.length > 0) parts.push(group.join("\n"));
+    group = [];
+  };
+  for (const id of context) {
+    if (HEADER_FIELDS.has(id)) continue;
+    if (id === "description") {
+      const description = descriptionOf(card).trim();
+      if (description) {
+        flush();
+        parts.push(`Description:
+${description}`);
+      }
+    } else if (id === "comment") {
+      const comments = commentsOf(card).map((c) => `- ${c.author} (${c.created}): ${c.body}`);
+      if (comments.length > 0) {
+        flush();
+        parts.push(`Comments:
+${comments.join("\n")}`);
+      }
+    } else {
+      const value = renderField(id, card);
+      if (value) group.push(`${label(id)}: ${value}`);
+    }
+  }
+  flush();
+  parts.push(extra.trim());
+  return parts.filter(Boolean).join("\n\n");
+}
+var URGENCY = [null, "idle", "working", "done", "blocked"];
+var text = (v) => typeof v === "string" ? v : "";
+var object = (v) => typeof v === "object" && v !== null ? v : {};
+function trackAgents(terminals2, site) {
+  const found = /* @__PURE__ */ new Map();
+  for (const raw of terminals2) {
+    const t = object(raw);
+    const labels = object(t.labels);
+    const key = labels["herdr-jira.issue"];
+    if (t.state !== "live" || typeof key !== "string" || !key || labels["herdr-jira.site"] !== site || typeof t.address !== "string") continue;
+    const status = URGENCY.find((s) => s !== null && s === t.status) ?? null;
+    if (object(t.program).shell === true && status === null) continue;
+    const program = text(object(t.program).name) || text(t.agent);
+    const seen = found.get(key);
+    if (!seen || URGENCY.indexOf(status) > URGENCY.indexOf(seen.status)) found.set(key, { address: t.address, status, program });
+  }
+  return found;
+}
+var newId = (prefix) => prefix + Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
+var trimSlash = (p) => p.replace(/(.)\/+$/, "$1");
+function spaceFor(spaces2, panes2, folder) {
+  const want = trimSlash(folder);
+  for (const p of panes2) {
+    if (p.terminal === null || p.cwd === null || trimSlash(p.cwd) !== want) continue;
+    const space = spaces2.find((s) => s.machine === null && s.tabs.some((t) => t.id === p.tab));
+    if (space) return space.id;
+  }
+  return void 0;
+}
+function splitCommand(line) {
+  const argv = [];
+  let cur = "";
+  let has = false;
+  let quote = null;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (quote === "'") {
+      if (c === "'") quote = null;
+      else cur += c;
+    } else if (quote === '"') {
+      if (c === '"') quote = null;
+      else if (c === "\\" && (line[i + 1] === '"' || line[i + 1] === "\\")) cur += line[++i];
+      else cur += c;
+    } else if (c === "'" || c === '"') {
+      quote = c;
+      has = true;
+    } else if (c === "\\") {
+      if (i + 1 >= line.length) throw new Error("The command ends with a lone backslash.");
+      cur += line[++i];
+      has = true;
+    } else if (/\s/.test(c)) {
+      if (has || cur) argv.push(cur);
+      cur = "";
+      has = false;
+    } else {
+      cur += c;
+    }
+  }
+  if (quote) throw new Error(`The command has an unclosed ${quote} quote.`);
+  if (has || cur) argv.push(cur);
+  return argv;
+}
+var joinCommand = (argv) => argv.map((a) => /^[\w\-.,:/=@%+]+$/.test(a) ? a : `"${a.replace(/(["\\])/g, "\\$1")}"`).join(" ");
+function wrapper(shell) {
+  const name = shell.replace(/.*\//, "");
+  if (["sh", "bash", "zsh", "dash", "ksh"].includes(name)) return [shell, "-ic", '"$@"; exec "$0" -i', shell];
+  if (name === "fish") return [shell, "-ic", "and $argv; set -l f (status fish-path); exec $f -i"];
+  return ["/bin/sh", "-c", '"$@"; exec "$0" -i', shell];
+}
+var launchArgs = (l) => [
+  "run",
+  "--json",
+  "--bg",
+  "--keep",
+  "--no-parent",
+  "--cwd",
+  l.folder,
+  "--label",
+  `herdr.space=${l.spaceId}`,
+  "--label",
+  `herdr.tab=${l.tabId}`,
+  "--label",
+  `herdr-jira.issue=${l.key}`,
+  "--label",
+  `herdr-jira.site=${l.site}`,
+  "--",
+  ...wrapper(l.shell),
+  ...l.command,
+  l.task
+];
+
+// src/config.ts
+import { mkdir } from "fs/promises";
+import { appHome, home, readTextFile, writeTextFile } from "herdr";
+var DEFAULT_CONFIG = {
+  credentials: "~/.config/herdr-jira/credentials.json",
+  boards: [],
+  card: ["key", "summary", "assignee", "priority"],
+  detail: ["summary", "status", "assignee", "reporter", "priority", "issuetype", "labels", "created", "updated", "description", "comment"],
+  filters: ["assignee"],
+  agent: { command: ["pi"], prompt: "", folder: "~", context: ["issuetype", "status", "priority", "labels", "description", "comment"] }
+};
+var ConfigError = class extends Error {
+};
+var expand = (path) => path === "~" ? home() : path.startsWith("~/") ? home() + path.slice(1) : path;
+function parseJson(text2, source) {
+  let raw;
+  try {
+    raw = JSON.parse(text2);
+  } catch (e) {
+    throw new ConfigError(`${source}: invalid JSON (${e.message})`);
+  }
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new ConfigError(`${source}: expected a JSON object`);
+  return raw;
+}
+function parseConfig(text2, source) {
+  if (text2 === null) return DEFAULT_CONFIG;
+  const raw = parseJson(text2, source);
+  const unknown = Object.keys(raw).filter((k) => !Object.hasOwn(DEFAULT_CONFIG, k));
+  if (unknown.length) throw new ConfigError(`${source}: unknown key "${unknown[0]}" (expected credentials, boards, card, detail, filters, agent)`);
+  const credentials = raw.credentials ?? DEFAULT_CONFIG.credentials;
+  if (typeof credentials !== "string" || !credentials) throw new ConfigError(`${source}: "credentials" must be a file path`);
+  const boards = raw.boards ?? DEFAULT_CONFIG.boards;
+  if (!Array.isArray(boards) || !boards.every((b) => Number.isInteger(b) && b > 0)) throw new ConfigError(`${source}: "boards" must be an array of board ids (positive integers)`);
+  const card = raw.card ?? DEFAULT_CONFIG.card;
+  if (!Array.isArray(card) || !card.length || !card.every((f) => typeof f === "string" && f)) throw new ConfigError(`${source}: "card" must be a non-empty array of field ids`);
+  const detail = raw.detail ?? DEFAULT_CONFIG.detail;
+  if (!Array.isArray(detail) || !detail.length || !detail.every((f) => typeof f === "string" && f)) throw new ConfigError(`${source}: "detail" must be a non-empty array of field ids`);
+  const filters = raw.filters ?? DEFAULT_CONFIG.filters;
+  if (!Array.isArray(filters) || !filters.every((f) => typeof f === "string" && f)) throw new ConfigError(`${source}: "filters" must be an array of field ids`);
+  return { credentials, boards, card, detail, filters, agent: parseAgent(raw.agent, source) };
+}
+function parseAgent(raw, source) {
+  const d = DEFAULT_CONFIG.agent;
+  if (raw === void 0) return d;
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new ConfigError(`${source}: "agent" must be an object`);
+  const o = raw;
+  const unknown = Object.keys(o).filter((k) => !Object.hasOwn(d, k));
+  if (unknown.length) throw new ConfigError(`${source}: unknown key "agent.${unknown[0]}" (expected command, prompt, folder, context)`);
+  const command = o.command ?? d.command;
+  if (!Array.isArray(command) || !command.length || !command.every((a) => typeof a === "string" && a)) throw new ConfigError(`${source}: "agent.command" must be a non-empty array of strings (the program and its arguments)`);
+  const prompt = o.prompt ?? d.prompt;
+  if (typeof prompt !== "string") throw new ConfigError(`${source}: "agent.prompt" must be a string`);
+  const folder = o.folder ?? d.folder;
+  if (typeof folder !== "string" || !folder) throw new ConfigError(`${source}: "agent.folder" must be a folder path`);
+  const context = o.context ?? d.context;
+  if (!Array.isArray(context) || !context.every((f) => typeof f === "string" && f)) throw new ConfigError(`${source}: "agent.context" must be an array of field ids`);
+  return { command, prompt, folder, context };
+}
+async function locateConfig() {
+  const dev = appHome() + "/mods/jira/dev.json";
+  const devText = await readTextFile(dev);
+  if (devText !== null) return { path: dev, text: devText };
+  const path = home() + "/.config/herdr-jira/config.json";
+  return { path, text: await readTextFile(path) };
+}
+async function loadConfig() {
+  const { path, text: text2 } = await locateConfig();
+  return { config: parseConfig(text2, path), path, text: text2 };
+}
+var serializeConfig = (c) => JSON.stringify({ credentials: c.credentials, boards: c.boards, card: c.card, detail: c.detail, filters: c.filters, agent: c.agent }, null, 2) + "\n";
+async function saveConfig(loaded, next) {
+  const text2 = serializeConfig(parseConfig(serializeConfig(next), loaded.path));
+  try {
+    await mkdir(loaded.path.slice(0, loaded.path.lastIndexOf("/")), { recursive: true });
+    await writeTextFile(loaded.path, text2, loaded.text);
+  } catch (e) {
+    throw new ConfigError(`can't write ${loaded.path} (${e.message}); if it changed on disk, reopen settings`);
+  }
+}
+async function loadCredentials(config) {
+  const path = expand(config.credentials);
+  const text2 = await readTextFile(path);
+  if (text2 === null) throw new ConfigError(`credentials file not found: ${path} (see Install in the herdr-jira README)`);
+  const raw = parseJson(text2, path);
+  const field = (k) => {
+    const v = raw[k];
+    if (typeof v !== "string" || !v) throw new ConfigError(`${path}: "${k}" must be a non-empty string`);
+    return v;
+  };
+  return { site: field("site").replace(/\/$/, ""), email: field("email"), token: field("token"), project: field("project") };
+}
+
+// src/jira.ts
+import { exec, writeTextFile as writeTextFile2, readTextFile as readTextFile2 } from "herdr";
+var JiraError = class extends Error {
+};
+var PAGE = 100;
+var JiraClient = class {
+  constructor(creds) {
+    this.creds = creds;
+  }
+  creds;
+  authArgs = null;
+  // curl config file (mode 600, in the 0700 runtime dir) holding the credentials; null if Herdr won't write it.
+  async prepareAuth() {
+    const { email, token } = this.creds;
+    const basic = ["-u", `${email}:${token}`];
+    try {
+      const uid = (await exec("id", ["-u"])).stdout.trim();
+      const dir = `/run/user/${uid}/herdr-jira`;
+      const made = await exec("mkdir", ["-p", "-m", "700", dir]);
+      if (made.code !== 0) return basic;
+      const file = `${dir}/curl-auth.conf`;
+      const esc = (s) => s.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+      await writeTextFile2(file, `user = "${esc(`${email}:${token}`)}"
+`, await readTextFile2(file));
+      await exec("chmod", ["600", file]);
+      return ["-K", file];
+    } catch {
+      return basic;
+    }
+  }
+  async request(method, path, query = {}, body) {
+    this.authArgs ??= this.prepareAuth();
+    const auth = await this.authArgs;
+    const qs = Object.entries(query).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join("&");
+    const url = this.creds.site + path + (qs ? "?" + qs : "");
+    const args = ["-sS", ...auth, "-X", method, "-H", "Accept: application/json", "-w", "\n%{http_code}"];
+    if (body !== void 0) args.push("-H", "Content-Type: application/json", "--data-binary", JSON.stringify(body));
+    const r = await exec("curl", [...args, url]);
+    if (r.code !== 0) throw new JiraError(`curl failed (${r.code}): ${r.stderr.trim() || "no output"}`);
+    const nl = r.stdout.lastIndexOf("\n");
+    const status = Number(r.stdout.slice(nl + 1));
+    const text2 = r.stdout.slice(0, nl);
+    let json;
+    try {
+      json = text2 ? JSON.parse(text2) : void 0;
+    } catch {
+      json = void 0;
+    }
+    if (status < 200 || status >= 300) {
+      const msgs = [...json?.errorMessages ?? [], ...Object.values(json?.errors ?? {})];
+      throw new JiraError(`Jira ${status} for ${method} ${path}: ${msgs.join("; ") || text2.trim() || "no details"}`);
+    }
+    return json;
+  }
+  async pages(path, query, pick) {
+    const out = [];
+    for (let startAt = 0; ; ) {
+      const page = await this.request("GET", path, { ...query, startAt: String(startAt), maxResults: String(PAGE) });
+      const items = pick(page);
+      out.push(...items);
+      startAt += items.length;
+      if (!items.length || page.isLast === true || typeof page.total === "number" && startAt >= page.total) return out;
+    }
+  }
+  toBoard(b) {
+    const type = b.type === "scrum" || b.type === "kanban" ? b.type : "simple";
+    return { id: b.id, name: String(b.name), type };
+  }
+  async listBoards(project) {
+    const raw = await this.pages("/rest/agile/1.0/board", { projectKeyOrId: project }, (p) => p.values ?? []);
+    return raw.map((b) => this.toBoard(b));
+  }
+  // Name and type come with the configuration, so a configured board id needs no list call.
+  async boardConfiguration(id) {
+    const c = await this.request("GET", `/rest/agile/1.0/board/${id}/configuration`);
+    const columns = (c.columnConfig?.columns ?? []).map((col) => ({ name: String(col.name), statusIds: (col.statuses ?? []).map((s) => String(s.id)) }));
+    return { board: this.toBoard(c), columns };
+  }
+  async sprints(boardId) {
+    const raw = await this.pages(`/rest/agile/1.0/board/${boardId}/sprint`, { state: "active,future" }, (p) => p.values ?? []);
+    return raw.map((s) => ({ id: s.id, name: String(s.name), state: String(s.state) }));
+  }
+  // A scrum board shows one sprint's issues; a kanban/simple board has no sprint.
+  async issues(board, sprint, fields) {
+    const path = sprint ? `/rest/agile/1.0/sprint/${sprint.id}/issue` : `/rest/agile/1.0/board/${board.id}/issue`;
+    const raw = await this.pages(path, { fields: fields.join(",") }, (p) => p.issues ?? []);
+    return raw.map((i) => this.toCard(i));
+  }
+  toCard(i) {
+    return { key: String(i.key), statusId: String(i.fields?.status?.id ?? ""), fields: i.fields ?? {} };
+  }
+  async issue(key, fields) {
+    return this.toCard(await this.request("GET", `/rest/api/3/issue/${encodeURIComponent(key)}`, { fields: fields.join(",") }));
+  }
+  async transitions(key) {
+    const r = await this.request("GET", `/rest/api/3/issue/${encodeURIComponent(key)}/transitions`);
+    return (r.transitions ?? []).map((t) => ({ id: String(t.id), name: String(t.name), toId: String(t.to?.id ?? "") }));
+  }
+  async transition(key, transitionId) {
+    await this.request("POST", `/rest/api/3/issue/${encodeURIComponent(key)}/transitions`, {}, { transition: { id: transitionId } });
+  }
+  async addComment(key, body) {
+    await this.request("POST", `/rest/api/3/issue/${encodeURIComponent(key)}/comment`, {}, { body });
+  }
+  // Jira answers 204 with no body.
+  async editIssue(key, edit) {
+    await this.request("PUT", `/rest/api/3/issue/${encodeURIComponent(key)}`, {}, edit);
+  }
+  // Auth mode actually in use, for diagnostics.
+  async authMode() {
+    this.authArgs ??= this.prepareAuth();
+    return (await this.authArgs)[0] === "-K" ? "curl-config" : "argv";
+  }
+};
+
+// src/theme.ts
+import { theme as herdrTheme } from "herdr";
+var theme = () => herdrTheme();
+
+// src/main.ts
+var LISTS = [
+  ["card", "Card fields", "Fields on each card, top to bottom."],
+  ["detail", "Detail fields", "Rows in the issue detail view."],
+  ["filters", "Board filters", "Fields you can filter the board by."],
+  ["context", "Agent context", "Fields of the issue put in the task sent to an agent, in this order. The dialog can untick them per task."]
+];
+var CLICK_SLOP = 4;
+var sameArgv = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+var CONTEXT_FIELDS = KNOWN_FIELDS.filter((id) => id !== "key" && id !== "summary");
+var RECENT_FOLDERS = 5;
+var HEADER_FIELDS2 = /* @__PURE__ */ new Set(["key", "summary", "issuetype", "status"]);
+var FOOTER_FIELDS = /* @__PURE__ */ new Set(["created", "updated"]);
+var PERSON_FIELDS = /* @__PURE__ */ new Set(["assignee", "reporter"]);
+var LONG_FIELDS = /* @__PURE__ */ new Set(["description", "comment"]);
+var EDITABLE_FIELDS = /* @__PURE__ */ new Set(["labels", "description", "comment"]);
+var PRIORITY_TONE = { Highest: "blocked", High: "blocked", Medium: "working", Low: "accent", Lowest: "accent" };
+var tint = (c, alpha) => `${c.slice(0, 7)}${Math.round(alpha * 255).toString(16).padStart(2, "0")}`;
+var initials = (name) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("");
+var statusTone = (card) => {
+  const t = theme();
+  const category = card.fields.status?.statusCategory?.key;
+  return category === "done" ? t.done : category === "indeterminate" ? t.working : t.muted;
+};
+var caption = (text2) => div().text_size(11).font_semibold().text_color(theme().dim).child(text2.toUpperCase());
+var paragraphs = (text2) => v_flex().gap(10).text_color(theme().foreground).line_height(1.6).children(text2.split(/\n{2,}/).map((p) => div().child(p)));
+var avatar = (name, size) => {
+  const t = theme();
+  const hue = t[`ansi${1 + [...name].reduce((h, c) => Math.imul(h, 31) + c.charCodeAt(0) >>> 0, 7) % 6}`];
+  return div().size(size).flex_none().rounded_full().flex().items_center().justify_center().text_size(Math.round(size * 0.42)).font_semibold().bg(tint(hue, 0.28)).text_color(t.foreground).child(initials(name));
+};
+var statusColor = (status) => {
+  const t = theme();
+  return status === null ? t.unknown : t[status];
+};
+var focusAgent = (a) => run("agent.focus", { terminal: a.address });
+var labelsOf = (card) => Array.isArray(card.fields.labels) ? card.fields.labels.filter((l) => typeof l === "string") : [];
+var messageOf = (e) => e instanceof Error ? e.message : String(e);
+var chip = (id, label2, active, onClick) => {
+  const t = theme();
+  return div().id(id).px(8).py(3).rounded(6).cursor_pointer().flex_none().bg(active ? t.selected : t.raised).text_color(active ? t.foreground : t.muted).hover((h) => h.bg(t.hover)).on_click((_, cx) => onClick(cx)).child(label2);
+};
+var remembered = (key) => {
+  const n = Number(localStorage.getItem(key));
+  return Number.isInteger(n) && n > 0 ? n : null;
+};
+var Jira = class extends View {
+  state = { kind: "loading", what: "Loading\u2026" };
+  config = null;
+  settings = null;
+  // null = board view
+  settingsGen = 0;
+  // bumped by every open/close; async work from an older panel is dropped
+  snapshot = null;
+  // the file the draft was read from
+  credsInput;
+  // retained text state: created in init, never in render
+  fieldInput;
+  client = null;
+  filter = /* @__PURE__ */ new Map();
+  // filter field id -> selected values; kept across board, sprint and reload
+  gen = 0;
+  // bumped by every load; a result from an older one is dropped
+  drag = null;
+  // a card being dragged, the column under the pointer, the pointer in the root; `press` tells a click from a drag
+  overlay = null;
+  // the issue, the send dialog or the card menu over the board; opening one replaces the other
+  get detail() {
+    return this.overlay?.kind === "detail" ? this.overlay : null;
+  }
+  get send() {
+    return this.overlay?.kind === "send" ? this.overlay : null;
+  }
+  get menu() {
+    return this.overlay?.kind === "menu" ? this.overlay : null;
+  }
+  // `at` stays null until the root, which the pointer is measured against, sees the press
+  detailGen = 0;
+  detailFocus;
+  // so Esc reaches the overlay
+  commentInput;
+  // the overlay's retained text state: created in init, never in render
+  descriptionInput;
+  labelInput;
+  commandInput;
+  // the settings panel's agent fields: retained, created in init
+  promptInput;
+  agentFolderInput;
+  menuFocus;
+  // so Esc reaches the menu
+  sendGen = 0;
+  sendFocus;
+  folderInput;
+  extraInput;
+  agents = [];
+  // the programs Herdr can start as agents; refreshed when the dialog opens
+  shell = null;
+  // the user's login shell, which runs the agent
+  site = "";
+  // remembered board/sprint are per site, so the fake doesn't inherit real board ids
+  lastBoard = () => `jira.board@${this.site}`;
+  lastSprint = () => `jira.sprint@${this.site}`;
+  lastFolder = () => `jira.agentFolder@${this.site}`;
+  recentFolders = () => `jira.agentFolders@${this.site}`;
+  init(_props, cx) {
+    this.detailFocus = cx.focus_handle();
+    this.sendFocus = cx.focus_handle();
+    this.menuFocus = cx.focus_handle();
+    this.folderInput = InputState.new({ placeholder: "/path/to/project" });
+    this.extraInput = TextareaState.new({ placeholder: "Anything the agent should know or do beyond the issue\u2026", rows: 3 });
+    this.commentInput = TextareaState.new({ placeholder: "Add a comment\u2026", rows: 3 });
+    this.descriptionInput = TextareaState.new({ placeholder: "Describe the issue\u2026", rows: 8 });
+    this.labelInput = InputState.new({ placeholder: "add label" });
+    this.labelInput.on("submit", (_, cx2) => this.addLabel(cx2));
+    this.credsInput = InputState.new({ placeholder: DEFAULT_CONFIG.credentials });
+    const fieldInput = () => InputState.new({ placeholder: "customfield_10016" });
+    this.fieldInput = { card: fieldInput(), detail: fieldInput(), filters: fieldInput(), context: fieldInput() };
+    this.commandInput = InputState.new({ placeholder: "pi" });
+    this.commandInput.on("change", (_, cx2) => cx2.notify());
+    this.promptInput = TextareaState.new({ placeholder: "Sent before the issue in every task", rows: 4 });
+    this.agentFolderInput = InputState.new({ placeholder: "~" });
+    this.reload(cx);
+    cx.spawn(async (cx2) => {
+      for (; ; ) {
+        const raw = await nextCommand();
+        const [cmd, key, dir] = raw.split(/[\s:]+/);
+        const toggle = /^filter[\s:]+([^\s:]+)[\s:]+(.+)$/.exec(raw);
+        if (cmd === "reload") this.reload(cx2);
+        else if (toggle) this.toggleFilter(cx2, toggle[1], toggle[2]);
+        else if (cmd === "filter") this.filter = /* @__PURE__ */ new Map();
+        else if (cmd === "settings") this.openSettings(cx2);
+        else if (cmd === "open" && key) this.openDetail(cx2, key);
+        else if (cmd === "send" && key) dir === "now" ? this.sendNow(cx2, key) : this.openSend(cx2, key);
+        else if (cmd === "move" && key && (dir === "next" || dir === "prev")) this.moveBy(cx2, key, dir === "next" ? 1 : -1);
+        cx2.notify();
+      }
+    });
+  }
+  set(cx, state) {
+    this.state = state;
+    this.drag = null;
+    cx.notify();
+  }
+  ready() {
+    return this.state.kind === "ready" ? this.state : null;
+  }
+  // Run a load; only the latest one may touch the state. Errors become the error state.
+  run(cx, what, body) {
+    const gen = ++this.gen;
+    if (this.state.kind !== "ready") this.set(cx, { kind: "loading", what });
+    cx.spawn(async (cx2) => {
+      try {
+        const next = await body(gen);
+        if (next && gen === this.gen) this.set(cx2, next);
+      } catch (e) {
+        if (gen === this.gen) this.set(cx2, { kind: "error", message: messageOf(e) });
+      }
+    });
+  }
+  // Re-read config and credentials, then everything from the boards down.
+  reload(cx) {
+    this.run(cx, "Loading boards\u2026", async (gen) => {
+      this.config = (await loadConfig()).config;
+      const creds = await loadCredentials(this.config);
+      this.site = creds.site;
+      this.client = new JiraClient(creds);
+      const boards = await this.loadBoards(this.config, creds.project);
+      const wanted = remembered(this.lastBoard());
+      const board = boards.find((b) => b.id === wanted) ?? boards[0];
+      if (!board) throw new Error("no boards found for this project");
+      return this.loadBoard(boards, board, gen);
+    });
+  }
+  // Jira fields a board card needs: what it shows and what the filters read.
+  boardFields = () => jiraFields([...this.config.card, ...this.config.filters]);
+  async loadBoards(config, project) {
+    const client = this.client;
+    if (!config.boards.length) return client.listBoards(project);
+    return Promise.all(config.boards.map(async (id) => (await client.boardConfiguration(id)).board));
+  }
+  async loadBoard(boards, board, gen) {
+    const client = this.client;
+    const { columns } = await client.boardConfiguration(board.id);
+    const sprints = board.type === "scrum" ? await client.sprints(board.id) : [];
+    const wanted = remembered(this.lastSprint());
+    const sprint = sprints.find((s) => s.id === wanted) ?? sprints.find((s) => s.state === "active") ?? sprints[0] ?? null;
+    if (gen !== this.gen) return null;
+    localStorage.setItem(this.lastBoard(), String(board.id));
+    const cards = board.type === "scrum" && !sprint ? [] : await client.issues(board, sprint, this.boardFields());
+    return { kind: "ready", boards, board, columns, sprints, sprint, cards, notice: null };
+  }
+  draft(cx, patch, g = this.settingsGen) {
+    if (this.settings && g === this.settingsGen) this.settings = { ...this.settings, ...patch };
+    cx.notify();
+  }
+  // Open the panel on the file in use. A bad config or credentials file doesn't block it:
+  // that is when you need it, so the problem is shown and defaults fill the draft.
+  openSettings(cx) {
+    this.overlay = null;
+    const g = ++this.settingsGen;
+    cx.spawn(async (cx2) => {
+      const snapshot = await locateConfig();
+      if (g !== this.settingsGen) return;
+      this.snapshot = snapshot;
+      let config = DEFAULT_CONFIG;
+      let error = null;
+      try {
+        config = parseConfig(this.snapshot.text, this.snapshot.path);
+      } catch (e) {
+        error = messageOf(e);
+      }
+      this.credsInput.set_value(config.credentials);
+      this.commandInput.set_value(joinCommand(config.agent.command));
+      this.promptInput.set_value(config.agent.prompt);
+      this.agentFolderInput.set_value(config.agent.folder);
+      this.refreshAgents(cx2);
+      for (const [list] of LISTS) this.fieldInput[list].set_value("");
+      this.settings = { boards: config.boards, card: config.card, detail: config.detail, filters: config.filters, context: config.agent.context, available: [], boardsError: null, error, saving: false };
+      cx2.notify();
+      try {
+        const creds = await loadCredentials(config);
+        const available = await new JiraClient(creds).listBoards(creds.project);
+        this.draft(cx2, { available }, g);
+      } catch (e) {
+        this.draft(cx2, { boardsError: messageOf(e) }, g);
+      }
+    });
+  }
+  save(cx) {
+    const d = this.settings;
+    const snapshot = this.snapshot;
+    if (!d || !snapshot || d.saving) return;
+    const g = this.settingsGen;
+    this.draft(cx, { saving: true, error: null });
+    cx.spawn(async (cx2) => {
+      try {
+        await saveConfig(snapshot, { credentials: this.credsInput.value().trim(), boards: d.boards, card: d.card, detail: d.detail, filters: d.filters, agent: this.agentDraft(d) });
+        if (g === this.settingsGen) this.closeSettings(cx2);
+        this.reload(cx2);
+      } catch (e) {
+        this.draft(cx2, { saving: false, error: messageOf(e) }, g);
+      }
+    });
+  }
+  // The agent config as edited; the command is parsed with quotes (a bad one fails the save, and says why).
+  agentDraft(d) {
+    return {
+      command: splitCommand(this.commandInput.value()),
+      prompt: this.promptInput.value().trim(),
+      folder: this.agentFolderInput.value().trim(),
+      context: d.context
+    };
+  }
+  closeSettings(cx) {
+    this.settingsGen++;
+    this.settings = null;
+    cx.notify();
+  }
+  addField(cx, list) {
+    const id = this.fieldInput[list].value().trim();
+    if (!id || !this.settings) return;
+    this.fieldInput[list].set_value("");
+    if (!this.settings[list].includes(id)) this.draft(cx, { [list]: [...this.settings[list], id] });
+  }
+  // Show the issue over the board and fetch its detail fields.
+  openDetail(cx, key) {
+    const client = this.client;
+    const config = this.config;
+    if (!client || !config || !this.ready()) return;
+    const gen = ++this.detailGen;
+    this.overlay = { kind: "detail", key, gen, view: { kind: "loading" }, editing: null, pending: null, error: null };
+    for (const input of [this.commentInput, this.descriptionInput, this.labelInput]) input.set_value("");
+    this.detailFocus.focus();
+    cx.notify();
+    cx.spawn(async (cx2) => {
+      let view;
+      try {
+        view = { kind: "ready", card: await client.issue(key, jiraFields(config.detail)) };
+      } catch (e) {
+        view = { kind: "error", message: messageOf(e) };
+      }
+      this.patchDetail(cx2, gen, { view });
+    });
+  }
+  closeDetail(cx) {
+    if (this.detail) this.overlay = null;
+    cx.notify();
+  }
+  // Change the open detail, unless a newer one has replaced the one `gen` belongs to.
+  patchDetail(cx, gen, patch) {
+    const d = this.detail;
+    if (d?.gen !== gen) return;
+    this.overlay = { ...d, ...patch };
+    cx.notify();
+  }
+  recent() {
+    try {
+      const list = JSON.parse(localStorage.getItem(this.recentFolders()) ?? "[]");
+      return Array.isArray(list) ? list.filter((f) => typeof f === "string").slice(0, RECENT_FOLDERS) : [];
+    } catch {
+      return [];
+    }
+  }
+  // The folder an agent starts in unless told otherwise: the last one used for this site, else the configured one.
+  defaultFolder() {
+    return localStorage.getItem(this.lastFolder()) || expand(this.config.agent.folder);
+  }
+  // The fields a task may carry: every known one (so each chip has its value), plus what the config names.
+  agentFields = () => jiraFields([...KNOWN_FIELDS, ...this.config.agent.context]);
+  contextOrder(ids) {
+    const set = new Set(ids);
+    const configured = this.config.agent.context.filter((id) => set.has(id));
+    const rest = [...KNOWN_FIELDS.filter((id) => set.has(id)), ...[...set].filter((id) => !KNOWN_FIELDS.includes(id))];
+    return [.../* @__PURE__ */ new Set([...configured, ...rest])];
+  }
+  refreshAgents(cx) {
+    cx.spawn(async (cx2) => {
+      try {
+        this.agents = await knownAgents();
+      } catch {
+      }
+      cx2.notify();
+    });
+  }
+  openSend(cx, key) {
+    const client = this.client;
+    const config = this.config;
+    if (!client || !config || !this.ready()) return;
+    const gen = ++this.sendGen;
+    this.overlay = { kind: "send", key, gen, view: { kind: "loading" }, context: new Set(config.agent.context), command: config.agent.command, pending: false, error: null };
+    this.folderInput.set_value(this.defaultFolder());
+    this.extraInput.set_value("");
+    this.sendFocus.focus();
+    this.refreshAgents(cx);
+    cx.notify();
+    cx.spawn(async (cx2) => {
+      let view;
+      try {
+        view = { kind: "ready", card: await client.issue(key, this.agentFields()) };
+      } catch (e) {
+        view = { kind: "error", message: messageOf(e) };
+      }
+      this.patchSend(cx2, gen, { view });
+    });
+  }
+  closeSend(cx) {
+    if (this.send) this.overlay = null;
+    cx.notify();
+  }
+  patchSend(cx, gen, patch) {
+    const d = this.send;
+    if (d?.gen !== gen) return;
+    this.overlay = { ...d, ...patch };
+    cx.notify();
+  }
+  browseFolder(cx) {
+    cx.spawn(async (cx2) => {
+      try {
+        const folder = await pickFolder({ prompt: "Choose" });
+        if (folder) this.folderInput.set_value(folder);
+      } catch (e) {
+        if (this.send) this.patchSend(cx2, this.send.gen, { error: messageOf(e) });
+      }
+      cx2.notify();
+    });
+  }
+  submitSend(cx) {
+    const d = this.send;
+    if (!d || d.view.kind !== "ready" || d.pending) return;
+    const card = d.view.card;
+    this.patchSend(cx, d.gen, { pending: true, error: null });
+    cx.spawn(async (cx2) => {
+      try {
+        await this.startAgent(cx2, { card, command: d.command, folder: this.folderInput.value(), context: this.contextOrder(d.context), extra: this.extraInput.value() });
+        if (this.send?.gen === d.gen) this.closeSend(cx2);
+      } catch (e) {
+        this.patchSend(cx2, d.gen, { pending: false, error: messageOf(e) });
+      }
+    });
+  }
+  // `jira.send:KEY:now`: start the agent with the configured defaults, no dialog.
+  sendNow(cx, key) {
+    const client = this.client;
+    const config = this.config;
+    if (!client || !config) return;
+    cx.spawn(async (cx2) => {
+      try {
+        const card = await client.issue(key, this.agentFields());
+        await this.startAgent(cx2, { card, command: config.agent.command, folder: this.defaultFolder(), context: config.agent.context, extra: "" });
+      } catch (e) {
+        notify({ title: `Couldn't send ${key} to an agent`, body: messageOf(e), level: "error" });
+      }
+    });
+  }
+  // Start the agent in a new tab, in the space of that folder (a new space if none has it), and say where it is.
+  async startAgent(cx, o) {
+    const folder = expand(o.folder.trim()).replace(/(.)\/+$/, "$1");
+    if (!folder.startsWith("/")) throw new Error(`The folder must be an absolute path (got "${folder}").`);
+    if ((await exec2("test", ["-d", folder])).code !== 0) throw new Error(`The folder doesn't exist: ${folder}`);
+    this.shell ??= (await exec2("sh", ["-c", 'printf %s "$SHELL"'])).stdout.trim() || "/bin/sh";
+    const key = o.card.key;
+    const tabId = newId("tb");
+    const task = buildTask(o.card, this.site, o.context, this.config.agent.prompt, o.extra);
+    const spaceId = spaceFor(spaces(), panes(), folder) ?? newId("sp");
+    const r = await hc(launchArgs({ folder, spaceId, tabId, key, site: this.site, shell: this.shell, command: o.command, task }));
+    if (r.code !== 0) throw new Error(r.stderr.trim() || `hc run exited with ${r.code}`);
+    let address;
+    try {
+      address = JSON.parse(r.stdout).address;
+    } catch {
+    }
+    localStorage.setItem(this.lastFolder(), folder);
+    localStorage.setItem(this.recentFolders(), JSON.stringify([folder, ...this.recent().filter((f) => f !== folder)].slice(0, RECENT_FOLDERS)));
+    for (let i = 0; i < 15 && !spaces().some((s) => s.tabs.some((t) => t.id === tabId)); i++) await cx.sleep(200);
+    if (spaces().some((s) => s.tabs.some((t) => t.id === tabId))) run("tab.rename", { id: tabId, name: key });
+    const agent = this.agents.find((a) => sameArgv(a.run, o.command))?.name ?? o.command[0];
+    notify({ title: `${key} sent to ${agent}`, body: folder, level: "success", ...address ? { action: { name: "agent.focus", args: { terminal: address } } } : {} });
+  }
+  write(key, m) {
+    const client = this.client;
+    switch (m.kind) {
+      case "comment":
+        return client.addComment(key, textToAdf(m.text));
+      case "description":
+        return client.editIssue(key, { fields: { description: textToAdf(m.text) } });
+      case "addLabel":
+        return client.editIssue(key, { update: { labels: [{ add: m.label }] } });
+      case "removeLabel":
+        return client.editIssue(key, { update: { labels: [{ remove: m.label }] } });
+    }
+  }
+  // Write to Jira, then show the result: refetch the issue for the overlay and the board's cards for their labels.
+  mutate(cx, m) {
+    const d = this.detail;
+    const client = this.client;
+    const config = this.config;
+    if (!d || !client || !config || d.pending) return;
+    if (m.kind === "comment" && !textToAdf(m.text)) return;
+    const { key, gen } = d;
+    this.patchDetail(cx, gen, { pending: m.kind, error: null });
+    cx.spawn(async (cx2) => {
+      try {
+        await this.write(key, m);
+        const s = this.ready();
+        const [card, cards] = await Promise.all([
+          client.issue(key, jiraFields(config.detail)),
+          s ? client.issues(s.board, s.sprint, this.boardFields()).catch(() => null) : null
+        ]);
+        const cur = this.ready();
+        if (cards && cur && s && cur.board.id === s.board.id && cur.sprint?.id === s.sprint?.id) this.set(cx2, { ...cur, cards });
+        if (this.detail?.gen !== gen) return;
+        if (m.kind === "comment") this.commentInput.set_value("");
+        if (m.kind === "addLabel") this.labelInput.set_value("");
+        this.patchDetail(cx2, gen, { view: { kind: "ready", card }, pending: null, editing: m.kind === "description" ? null : this.detail.editing });
+      } catch (e) {
+        this.patchDetail(cx2, gen, { pending: null, error: messageOf(e) });
+      }
+    });
+  }
+  addLabel(cx) {
+    const d = this.detail;
+    const text2 = this.labelInput.value().trim();
+    if (!d || d.pending || !text2) return;
+    if (/\s/.test(text2)) {
+      this.patchDetail(cx, d.gen, { error: "A label can't contain spaces." });
+      return;
+    }
+    const have = d.view.kind === "ready" ? labelsOf(d.view.card) : [];
+    if (have.includes(text2)) {
+      this.labelInput.set_value("");
+      this.patchDetail(cx, d.gen, { error: null });
+      return;
+    }
+    this.mutate(cx, { kind: "addLabel", label: text2 });
+  }
+  editDescription(cx, card) {
+    if (!this.detail || this.detail.pending) return;
+    this.descriptionInput.set_value(descriptionOf(card));
+    this.patchDetail(cx, this.detail.gen, { editing: "description", error: null });
+    this.descriptionInput.focus();
+  }
+  cancelEdit(cx) {
+    if (this.detail) this.patchDetail(cx, this.detail.gen, { editing: null, error: null });
+    this.detailFocus.focus();
+  }
+  // One property's value: people get an avatar, priority a colored dot, labels chips.
+  detailValue(id, text2) {
+    const t = theme();
+    if (PERSON_FIELDS.has(id)) {
+      const nobody = text2 === "Unassigned";
+      const pic = nobody ? div().size(22).flex_none().rounded_full().border_1().border_dashed().border_color(t.dim) : avatar(text2, 22);
+      return h_flex().gap(8).items_center().child(pic).child(div().text_color(nobody ? t.muted : t.foreground).child(text2));
+    }
+    if (id === "priority") {
+      const tone = t[PRIORITY_TONE[text2] ?? "muted"];
+      return h_flex().gap(8).items_center().child(div().size(8).flex_none().rounded_full().bg(tone)).child(div().text_color(t.foreground).child(text2));
+    }
+    return div().text_color(t.foreground).child(text2);
+  }
+  // Label chips, each with a ✕ that removes it, then a compact input that adds one on Enter.
+  labelsEditor(card, d) {
+    const t = theme();
+    const busy = d.pending !== null;
+    const chip2 = (l) => h_flex().gap(4).items_center().pl(8).pr(2).py(2).rounded(4).bg(t.raised).border_1().border_color(t.border).text_size(12).text_color(t.foreground).child(l).child(div().id(`label-rm-${l}`).size(16).flex_none().rounded(3).flex().items_center().justify_center().text_color(t.muted).when(busy, (e) => e.opacity(0.5)).when(!busy, (e) => e.cursor_pointer().hover((h) => h.bg(t.hover).text_color(t.blocked)).on_click((_, cx) => this.mutate(cx, { kind: "removeLabel", label: l }))).child("\u2715"));
+    return h_flex().gap(4).items_center().flex_wrap().children(labelsOf(card).map(chip2)).child(Input.new(this.labelInput).w(110).px(8).py(2).rounded(4).bg(t.input).border_1().border_color(t.border).text_size(12).text_color(t.foreground).when(busy, (e) => e.opacity(0.5)));
+  }
+  actionButton(id, text2, primary, busy, onClick) {
+    const t = theme();
+    const b = div().id(id).px(12).py(5).rounded(6).flex_none().font_medium().text_size(12).when(primary, (e) => e.bg(t.accent).text_color(t.accent_foreground)).when(!primary, (e) => e.border_1().border_color(t.border).text_color(t.foreground)).when(busy, (e) => e.opacity(0.5));
+    return (busy ? b : b.cursor_pointer().hover((h) => h.bg(primary ? t.solid : t.hover)).on_click((_, cx) => onClick(cx))).child(text2);
+  }
+  textArea(state, busy) {
+    const t = theme();
+    return Textarea.new(state).w_full().px(10).py(6).rounded(6).bg(t.input).border_1().border_color(t.border).text_color(t.foreground).when(busy, (e) => e.opacity(0.5));
+  }
+  // The description: paragraphs with an Edit button, or the editor with Save / Cancel.
+  descriptionSection(card, d, text2) {
+    const t = theme();
+    const busy = d.pending !== null;
+    const editing = d.editing === "description";
+    const edit = div().id("description-edit").px(8).py(2).rounded(4).flex_none().text_size(12).font_medium().text_color(t.muted).when(busy, (e) => e.opacity(0.5)).when(!busy, (e) => e.cursor_pointer().hover((h) => h.bg(t.hover).text_color(t.foreground)).on_click((_, cx) => this.editDescription(cx, card))).child("Edit");
+    return v_flex().gap(10).child(h_flex().gap(8).items_center().child(caption(label("description"))).when(!editing, (e) => e.child(edit))).child(editing ? v_flex().gap(8).child(this.textArea(this.descriptionInput, busy)).child(h_flex().gap(8).justify_end().child(this.actionButton("description-cancel", "Cancel", false, busy, (cx) => this.cancelEdit(cx))).child(this.actionButton("description-save", "Save", true, busy, (cx) => this.mutate(cx, { kind: "description", text: this.descriptionInput.value() })))) : text2 ? paragraphs(text2) : div().text_color(t.dim).child("No description"));
+  }
+  // Comments oldest first; a line joins each avatar to the next, like a chat thread.
+  commentThread(card, d) {
+    const t = theme();
+    const busy = d.pending !== null;
+    const comments = commentsOf(card);
+    return v_flex().gap(14).child(h_flex().gap(8).items_center().child(caption("Comments")).child(div().px(6).rounded_full().bg(t.raised).text_size(11).font_semibold().text_color(t.muted).child(String(comments.length)))).child(v_flex().children(comments.map((c, i) => {
+      const last = i === comments.length - 1;
+      return h_flex().gap(12).items_stretch().child(v_flex().items_center().flex_none().child(avatar(c.author, 28)).when(!last, (e) => e.child(div().w(1).flex_1().mt(6).mb(2).bg(t.border)))).child(v_flex().flex_1().min_w_0().gap(4).pt(4).when(!last, (e) => e.pb(20)).child(h_flex().gap(8).items_center().child(div().font_semibold().text_color(t.foreground).child(c.author)).child(div().text_size(12).text_color(t.dim).child(c.created))).child(paragraphs(c.body)));
+    }))).child(v_flex().gap(8).child(this.textArea(this.commentInput, busy)).child(h_flex().justify_end().child(this.actionButton("comment-add", "Comment", true, busy, (cx) => this.mutate(cx, { kind: "comment", text: this.commentInput.value() })))));
+  }
+  // The scrolling middle: a two-column property grid, then the description and comments, with a rule between sections.
+  detailBody(card, d) {
+    const t = theme();
+    const fields = this.config.detail.filter((id) => !HEADER_FIELDS2.has(id) && !FOOTER_FIELDS.has(id)).map((id) => ({ id, text: renderField(id, card) })).filter((r) => r.text || EDITABLE_FIELDS.has(r.id));
+    const props = fields.filter((r) => !LONG_FIELDS.has(r.id));
+    const sections = [
+      ...props.length ? [h_flex().flex_wrap().gap_y(18).children(props.map((r) => v_flex().w(r.id === "labels" ? "100%" : "50%").pr(16).gap(6).child(caption(label(r.id))).child(r.id === "labels" ? this.labelsEditor(card, d) : this.detailValue(r.id, r.text))))] : [],
+      ...fields.filter((r) => LONG_FIELDS.has(r.id)).map((r) => r.id === "comment" ? this.commentThread(card, d) : r.id === "description" ? this.descriptionSection(card, d, r.text) : v_flex().gap(10).child(caption(label(r.id))).child(paragraphs(r.text)))
+    ];
+    return v_flex().gap(20).children(sections.map((s, i) => i ? s.pt(20).border_t_1().border_color(t.border) : s));
+  }
+  // A dimmed layer over the board with a centered panel: header (type, key, status, summary),
+  // the configured fields, and a footer with the timestamps.
+  // Herdr's window.open_dialog needs a ShellRoot window, so this is drawn in the pane instead.
+  detailOverlay(d, tracked) {
+    const t = theme();
+    const v = d.view;
+    const card = v.kind === "ready" ? v.card : this.ready()?.cards.find((c) => c.key === d.key);
+    const field = (id) => card && this.config.detail.includes(id) ? renderField(id, card) : "";
+    const type = field("issuetype");
+    const status = field("status");
+    const tone = card ? statusTone(card) : t.muted;
+    const stamps = [...FOOTER_FIELDS].map((id) => [label(id), field(id)]).filter(([, s]) => s).map(([l, s]) => `${l} ${s}`);
+    const open = h_flex().id("detail-open").gap(6).items_center().px(10).py(5).rounded(6).flex_none().cursor_pointer().border_1().border_color(t.border).text_size(12).font_medium().text_color(t.foreground).hover((h) => h.bg(t.hover)).on_click((_, cx) => cx.open_url(`${this.site}/browse/${d.key}`)).child("Open in Jira").child(div().text_color(t.muted).child("\u2197"));
+    const agent = tracked.get(d.key);
+    const sendButton = this.actionButton("detail-send", "Send to agent", false, false, (cx) => this.openSend(cx, d.key));
+    const close = div().id("detail-close").size(28).flex_none().rounded(6).flex().items_center().justify_center().cursor_pointer().text_color(t.muted).hover((h) => h.bg(t.hover).text_color(t.foreground)).on_click((_, cx) => this.closeDetail(cx)).child("\u2715");
+    const header = v_flex().flex_none().gap(12).px(24).pt(18).pb(20).border_b_1().border_color(t.border).child(h_flex().gap(8).items_center().when(!!type, (e) => e.child(div().px(6).py(1).rounded(4).bg(t.raised).border_1().border_color(t.border).text_size(11).font_medium().text_color(t.muted).child(type))).child(div().text_size(12).font_medium().text_color(t.muted).child(d.key)).when(!!status, (e) => e.child(h_flex().gap(6).items_center().px(8).py(2).rounded_full().bg(tint(tone, 0.14)).child(div().size(6).rounded_full().bg(tone)).child(div().text_size(11).font_semibold().text_color(tone).child(status)))).child(div().flex_1()).when(!!agent, (e) => e.child(this.agentBadge(agent, "detail-agent", true))).child(sendButton).child(open).child(close)).child(div().text_size(20).line_height(1.35).font_semibold().text_color(t.foreground).child(card ? renderField("summary", card) : d.key));
+    const body = v.kind === "loading" ? div().py(24).text_color(t.muted).child("Loading\u2026") : v.kind === "error" ? div().px(12).py(8).rounded(6).border_1().border_color(t.blocked).bg(tint(t.blocked, 0.08)).text_color(t.blocked).child(v.message) : this.detailBody(v.card, d);
+    const failure = d.error ? div().px(12).py(8).rounded(6).border_1().border_color(t.blocked).bg(tint(t.blocked, 0.08)).text_color(t.blocked).child(d.error) : null;
+    const footer = h_flex().flex_none().gap(16).items_center().px(24).py(10).border_t_1().border_color(t.border).bg(t.surface).text_size(12).text_color(t.dim).child(div().flex_1().min_w_0().truncate().child(stamps.join("  \xB7  "))).child(d.pending ? div().flex_none().text_color(t.working).child("Saving\u2026") : div().flex_none().child(d.editing ? "Esc to cancel" : "Esc to close"));
+    const panel = v_flex().id("detail").track_focus(this.detailFocus).w("85%").max_w(720).max_h("85%").rounded(12).overflow_hidden().bg(t.popover).border_1().border_color(t.border).shadow_lg().text_size(13).on_key_down((e, cx) => {
+      if (e.key === "escape") d.editing ? this.cancelEdit(cx) : this.closeDetail(cx);
+    }).on_mouse_down("left", (_, cx) => cx.stop_propagation()).on_mouse_up("left", (_, cx) => cx.stop_propagation()).child(header).child(v_flex().id("detail-body").flex_1().min_h_0().overflow_y_scroll().px(24).py(20).gap(12).when(!!failure && v.kind === "ready", (e) => e.child(failure)).child(body)).child(footer);
+    return div().id("detail-backdrop").absolute().inset(0).flex().items_center().justify_center().bg("#00000099").on_mouse_down("left", (_, cx) => {
+      cx.stop_propagation();
+      this.closeDetail(cx);
+    }).on_mouse_down("right", (_, cx) => cx.stop_propagation()).on_mouse_up("left", (_, cx) => cx.stop_propagation()).child(panel);
+  }
+  // A tracked agent's state as a pill that focuses its terminal; `named` puts the program in front of the status.
+  agentBadge(a, id, named) {
+    const tone = statusColor(a.status);
+    const status = a.status ?? "started";
+    return h_flex().id(id).gap(6).items_center().px(8).py(2).rounded_full().flex_none().cursor_pointer().bg(tint(tone, 0.14)).hover((h) => h.bg(tint(tone, 0.28))).on_mouse_down("left", (_, cx) => cx.stop_propagation()).on_click(() => focusAgent(a)).child(div().size(6).rounded_full().bg(tone)).child(div().text_size(11).font_semibold().text_color(tone).child(named ? `${a.program.toLowerCase()} \xB7 ${status}` : status));
+  }
+  closeMenu() {
+    if (this.menu) this.overlay = null;
+  }
+  // The right-click menu of a card, drawn at the pointer over a layer that closes it when pressed.
+  cardMenu(key, at, agent) {
+    const t = theme();
+    const item = (id, text2, onClick) => div().id(`menu-${id}`).px(10).py(5).rounded(4).cursor_pointer().text_color(t.foreground).hover((h) => h.bg(t.hover)).on_click((_, cx) => {
+      this.closeMenu();
+      cx.notify();
+      onClick(cx);
+    }).child(text2);
+    const close = (_, cx) => {
+      cx.stop_propagation();
+      this.closeMenu();
+      cx.notify();
+    };
+    return div().id("menu-backdrop").absolute().inset(0).on_mouse_down("left", close).on_mouse_down("right", close).child(v_flex().id("menu").track_focus(this.menuFocus).absolute().left(at.x).top(at.y).w(170).p(4).rounded(8).bg(t.popover).border_1().border_color(t.border).shadow_lg().on_key_down((e, cx) => {
+      if (e.key === "escape") close(e, cx);
+    }).on_mouse_down("left", (_, cx) => cx.stop_propagation()).on_mouse_down("right", (_, cx) => cx.stop_propagation()).child(item("open", "Open details", (cx) => this.openDetail(cx, key))).child(item("send", "Send to agent\u2026", (cx) => this.openSend(cx, key))).when(!!agent, (e) => e.child(item("show", "Show agent", () => focusAgent(agent)))).child(item("jira", "Open in Jira", (cx) => cx.open_url(`${this.site}/browse/${key}`))));
+  }
+  // The dialog that starts an agent on an issue: which agent, where, what the issue contributes, and extra instructions.
+  sendOverlay(d) {
+    const t = theme();
+    const v = d.view;
+    const card = v.kind === "ready" ? v.card : this.ready()?.cards.find((c) => c.key === d.key);
+    const busy = v.kind !== "ready" || d.pending;
+    const config = this.config.agent;
+    const options = [...this.agents.filter((a) => a.installed).map((a) => ({ name: a.name, run: a.run }))];
+    if (!options.some((o) => sameArgv(o.run, config.command))) options.unshift({ name: config.command.join(" "), run: config.command });
+    const folder = this.folderInput.value();
+    const recent = this.recent();
+    const contextIds = [...CONTEXT_FIELDS, ...config.context.filter((id) => !CONTEXT_FIELDS.includes(id) && id !== "key" && id !== "summary")];
+    const toggle = (id) => {
+      const next = new Set(d.context);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    };
+    const row = (title, ...body2) => v_flex().gap(6).child(caption(title)).children(body2);
+    const close = div().id("send-close").size(28).flex_none().rounded(6).flex().items_center().justify_center().cursor_pointer().text_color(t.muted).hover((h) => h.bg(t.hover).text_color(t.foreground)).on_click((_, cx) => this.closeSend(cx)).child("\u2715");
+    const header = v_flex().flex_none().gap(4).px(24).pt(18).pb(16).border_b_1().border_color(t.border).child(h_flex().gap(8).items_center().child(div().flex_1().min_w_0().text_size(16).font_semibold().text_color(t.foreground).child(`Send ${d.key} to agent`)).child(close)).child(div().text_color(t.muted).child(card ? renderField("summary", card) : "\u2026"));
+    const body = v_flex().gap(18).child(row("Installed agents", h_flex().gap(6).items_center().flex_wrap().children(options.map((o, i) => chip(`send-agent-${i}`, o.name, sameArgv(o.run, d.command), (cx) => this.patchSend(cx, d.gen, { command: o.run })))))).child(row(
+      "Folder",
+      h_flex().gap(8).items_center().child(div().flex_1().child(this.textField(this.folderInput))).child(this.actionButton("send-browse", "Browse\u2026", false, d.pending, (cx) => this.browseFolder(cx))),
+      ...recent.length ? [h_flex().gap(6).items_center().flex_wrap().children(recent.map((f, i) => chip(`send-recent-${i}`, f, f === folder, (cx) => {
+        this.folderInput.set_value(f);
+        cx.notify();
+      })))] : []
+    )).child(row("Context", h_flex().gap(6).items_center().flex_wrap().children(contextIds.map((id) => chip(`send-context-${id}`, label(id), d.context.has(id), (cx) => this.patchSend(cx, d.gen, { context: toggle(id) })))))).child(row("Extra instructions", this.textArea(this.extraInput, d.pending))).when(v.kind === "error", (e) => e.child(div().px(12).py(8).rounded(6).border_1().border_color(t.blocked).bg(tint(t.blocked, 0.08)).text_color(t.blocked).child(v.kind === "error" ? v.message : "")));
+    const footer = h_flex().flex_none().gap(8).items_center().px(24).py(12).border_t_1().border_color(t.border).bg(t.surface).child(d.error ? div().flex_1().min_w_0().text_size(12).text_color(t.blocked).child(d.error) : div().flex_1().text_size(12).text_color(t.dim).child(v.kind === "loading" ? "Loading the issue\u2026" : d.pending ? "Starting\u2026" : "Esc to close")).child(this.actionButton("send-cancel", "Cancel", false, false, (cx) => this.closeSend(cx))).child(this.actionButton("send-start", "Start agent", true, busy, (cx) => this.submitSend(cx)));
+    const panel = v_flex().id("send").track_focus(this.sendFocus).w("85%").max_w(640).max_h("85%").rounded(12).overflow_hidden().bg(t.popover).border_1().border_color(t.border).shadow_lg().text_size(13).on_key_down((e, cx) => {
+      if (e.key === "escape") this.closeSend(cx);
+    }).on_mouse_down("left", (_, cx) => cx.stop_propagation()).on_mouse_up("left", (_, cx) => cx.stop_propagation()).child(header).child(v_flex().id("send-body").flex_1().min_h_0().overflow_y_scroll().px(24).py(18).child(body)).child(footer);
+    return div().id("send-backdrop").absolute().inset(0).flex().items_center().justify_center().bg("#00000099").on_mouse_down("left", (_, cx) => {
+      cx.stop_propagation();
+      this.closeSend(cx);
+    }).on_mouse_down("right", (_, cx) => cx.stop_propagation()).on_mouse_up("left", (_, cx) => cx.stop_propagation()).child(panel);
+  }
+  // A card section: title, muted description, then the body.
+  section(title, desc, ...body) {
+    const t = theme();
+    return v_flex().w_full().bg(t.raised).border_1().border_color(t.border).rounded(10).p(16).gap(12).child(v_flex().gap(2).child(div().text_size(14).font_semibold().text_color(t.foreground).child(title)).child(div().text_size(12).text_color(t.muted).child(desc))).children(body);
+  }
+  // One reorderable list of field ids, bound to a config key.
+  fieldSection(d, list, title, desc) {
+    const t = theme();
+    const ids = d[list];
+    const move = (i, step) => {
+      const next = [...ids];
+      [next[i], next[i + step]] = [next[i + step], next[i]];
+      return next;
+    };
+    const icon = (id, text2, enabled, danger, onClick) => div().id(id).w(22).h(22).flex_none().rounded(4).flex().items_center().justify_center().text_color(enabled ? t.muted : t.dim).when(enabled, (e) => e.cursor_pointer().hover((h) => h.bg(t.hover).text_color(danger ? t.blocked : t.foreground)).on_click((_, cx) => onClick(cx))).child(text2);
+    const row = (id, i) => (
+      // element ids by index: a config may repeat a field id
+      h_flex().id(`row-${list}-${i}`).gap(8).items_center().px(10).py(6).hover((h) => h.bg(t.hover)).when(i < ids.length - 1, (e) => e.border_b_1().border_color(t.border)).child(div().w(20).flex_none().text_size(11).text_color(t.dim).child(String(i + 1))).child(h_flex().flex_1().min_w_0().gap(8).items_center().child(div().text_color(t.foreground).child(label(id))).when(label(id).toLowerCase() !== id.toLowerCase(), (e) => e.child(div().text_size(11).text_color(t.dim).child(id)))).child(h_flex().gap(2).flex_none().child(icon(`up-${list}-${i}`, "\u2191", i > 0, false, (cx) => this.draft(cx, { [list]: move(i, -1) }))).child(icon(`down-${list}-${i}`, "\u2193", i < ids.length - 1, false, (cx) => this.draft(cx, { [list]: move(i, 1) }))).child(icon(`rm-${list}-${i}`, "\u2715", list === "filters" || list === "context" || ids.length > 1, true, (cx) => this.draft(cx, { [list]: ids.filter((_, j) => j !== i) }))))
+    );
+    const addable = KNOWN_FIELDS.filter((f) => !ids.includes(f));
+    const pill = (f) => div().id(`add-${list}-${f}`).px(8).py(3).rounded(12).flex_none().border_1().border_dashed().border_color(t.border).text_size(12).text_color(t.muted).cursor_pointer().hover((h) => h.bg(t.hover).text_color(t.foreground)).on_click((_, cx) => this.draft(cx, { [list]: [...ids, f] })).child(`+ ${label(f)}`);
+    return this.section(
+      title,
+      desc,
+      v_flex().w_full().border_1().border_color(t.border).rounded(8).overflow_hidden().children(ids.length ? ids.map(row) : [div().px(10).py(6).text_color(t.muted).child("No fields.")]),
+      v_flex().gap(8).child(div().text_size(12).text_color(t.muted).child("Add field")).when(addable.length > 0, (e) => e.child(h_flex().gap(6).items_center().flex_wrap().children(addable.map(pill)))).child(h_flex().gap(8).items_center().child(div().flex_1().child(this.textField(this.fieldInput[list]))).child(div().id(`add-custom-${list}`).px(12).py(6).rounded(6).flex_none().cursor_pointer().border_1().border_color(t.border).bg(t.raised).text_color(t.foreground).hover((h) => h.bg(t.hover)).on_click((_, cx) => this.addField(cx, list)).child("Add")))
+    );
+  }
+  textField(state) {
+    const t = theme();
+    return Input.new(state).px(10).py(6).rounded(6).bg(t.input).border_1().border_color(t.border).text_color(t.foreground);
+  }
+  // Which agent starts, what is put before every task, and where it starts by default.
+  agentSection(d) {
+    const t = theme();
+    let typed = [];
+    try {
+      typed = splitCommand(this.commandInput.value());
+    } catch {
+    }
+    const installed = this.agents.filter((a) => a.installed);
+    const pick = (cx, run2) => {
+      this.commandInput.set_value(joinCommand(run2));
+      cx.notify();
+    };
+    const row = (title, ...body) => v_flex().gap(6).child(div().text_size(12).text_color(t.muted).child(title)).children(body);
+    return this.section(
+      "Agent",
+      'The agent "Send to agent" starts, and the defaults of its task.',
+      row("Installed agents", h_flex().gap(6).items_center().flex_wrap().children(installed.length ? installed.map((a, i) => chip(`agent-pick-${i}`, a.name, sameArgv(a.run, typed), (cx) => pick(cx, a.run))) : [div().text_color(t.muted).child("No installed agents found.")])),
+      row("Command, then arguments (the task is added as the last one)", this.textField(this.commandInput)),
+      row("Prompt (sent before the issue in every task)", this.textArea(this.promptInput, false)),
+      row("Default folder (used until you pick another in the dialog)", this.textField(this.agentFolderInput))
+    );
+  }
+  // Edit the settings panel, as one card per config key.
+  settingsPanel(d) {
+    const t = theme();
+    const toggle = (b) => d.boards.includes(b) ? d.boards.filter((x) => x !== b) : [...d.boards, b];
+    const ids = [...d.available.map((b) => b.id), ...d.boards.filter((id) => !d.available.some((b) => b.id === id))];
+    const pill = (id) => {
+      const on = d.boards.includes(id);
+      const name = d.available.find((b) => b.id === id)?.name ?? `#${id}`;
+      return div().id(`sb-${id}`).px(10).py(4).rounded(14).flex_none().border_1().cursor_pointer().border_color(on ? t.accent : t.border).bg(on ? t.selected : t.raised).text_color(on ? t.foreground : t.muted).hover((h) => h.bg(on ? t.selected : t.hover)).on_click((_, cx) => this.draft(cx, { boards: toggle(id) })).child(on ? `\u2713 ${name}` : name);
+    };
+    const note = (text2) => div().px(10).py(6).rounded(6).border_1().border_color(t.blocked).text_color(t.blocked).text_size(12).child(text2);
+    const boards = this.section(
+      "Boards",
+      "Boards shown in the board picker. None selected shows every board in the project.",
+      d.boardsError ? note(d.boardsError) : h_flex().gap(6).items_center().flex_wrap().children(ids.map(pill)),
+      ...d.boards.length || d.boardsError ? [] : [div().text_size(12).text_color(t.muted).child("None selected: all boards in the project.")]
+    );
+    const creds = this.section("Credentials", "Path to the JSON file with site, email, token and project.", this.textField(this.credsInput));
+    const save = div().id("save").px(14).py(6).rounded(6).flex_none().font_semibold().bg(t.accent).text_color(t.accent_foreground).when(d.saving, (e) => e.opacity(0.6)).when(!d.saving, (e) => e.cursor_pointer().hover((h) => h.bg(t.solid)).on_click((_, cx) => this.save(cx))).child(d.saving ? "Saving\u2026" : "Save");
+    const cancel = div().id("cancel").px(14).py(6).rounded(6).flex_none().cursor_pointer().text_color(t.muted).hover((h) => h.bg(t.hover).text_color(t.foreground)).on_click((_, cx) => this.closeSettings(cx)).child("Cancel");
+    const header = h_flex().w_full().items_center().gap(12).child(v_flex().flex_1().min_w_0().gap(2).child(div().text_size(18).font_semibold().text_color(t.foreground).child("Jira settings")).child(div().text_size(12).text_color(t.muted).child(this.snapshot?.path ?? ""))).child(h_flex().gap(6).flex_none().child(cancel).child(save));
+    return v_flex().id("settings").size_full().bg(t.canvas).text_size(13).overflow_y_scroll().items_center().child(v_flex().w_full().max_w(720).mx_auto().p(24).gap(20).child(header).when(!!d.error, (e) => e.child(note(d.error))).child(boards).children(LISTS.flatMap(([list, title, desc]) => list === "context" ? [this.agentSection(d), this.fieldSection(d, list, title, desc)] : [this.fieldSection(d, list, title, desc)])).child(creds));
+  }
+  selectBoard(cx, board) {
+    const s = this.ready();
+    if (!s || s.board.id === board.id) return;
+    this.run(cx, "Loading board\u2026", (gen) => this.loadBoard(s.boards, board, gen));
+  }
+  selectSprint(cx, sprint) {
+    const s = this.ready();
+    if (!s || s.sprint?.id === sprint.id) return;
+    localStorage.setItem(this.lastSprint(), String(sprint.id));
+    this.run(cx, "Loading sprint\u2026", async () => ({ ...s, sprint, cards: await this.client.issues(s.board, sprint, this.boardFields()), notice: null }));
+  }
+  moveBy(cx, key, step) {
+    const s = this.ready();
+    const card = s?.cards.find((c) => c.key === key);
+    const from = s?.columns.findIndex((c) => card && c.statusIds.includes(card.statusId)) ?? -1;
+    if (from >= 0) this.move(cx, key, from + step);
+  }
+  // Move a card to column `to` by taking the Jira transition whose target status is in that column.
+  move(cx, key, to) {
+    const s = this.ready();
+    const client = this.client;
+    if (!s || !client) return;
+    const card = s.cards.find((c) => c.key === key);
+    const from = s.columns.findIndex((c) => card && c.statusIds.includes(card.statusId));
+    const target = s.columns[to];
+    if (!card || from < 0 || !target || to === from) return;
+    const gen = ++this.gen;
+    const notice = (text2) => ({ ...this.ready() ?? s, notice: text2 });
+    cx.spawn(async (cx2) => {
+      try {
+        const via = (await client.transitions(key)).find((t) => target.statusIds.includes(t.toId));
+        if (!via) {
+          if (gen === this.gen) this.set(cx2, notice(`${key} can't move to "${target.name}": no Jira transition leads there from its current status`));
+          return;
+        }
+        await client.transition(key, via.id);
+        if (gen !== this.gen) return;
+        this.set(cx2, { ...notice(null), cards: s.cards.map((c) => c.key === key ? { ...c, statusId: via.toId } : c) });
+        const cards = await client.issues(s.board, s.sprint, this.boardFields());
+        if (gen === this.gen) this.set(cx2, { ...notice(null), cards });
+      } catch (e) {
+        if (gen === this.gen) this.set(cx2, notice(`moving ${key} to "${target.name}" failed: ${messageOf(e)}`));
+      }
+    });
+  }
+  render() {
+    const t = theme();
+    const root = v_flex().id("jira").size_full().bg(t.surface).p(10).gap(8).text_size(13).relative().on_mouse_move((e, cx) => {
+      const d2 = this.drag;
+      if (!d2 || d2.at?.x === e.local_position.x && d2.at.y === e.local_position.y) return;
+      this.drag = { ...d2, at: e.local_position };
+      cx.notify();
+    }).on_mouse_up("left", (_, cx) => this.endDrag(cx)).on_mouse_down("right", (e, cx) => {
+      const m = this.menu;
+      if (m && e.local_position) this.overlay = m.at ? null : { ...m, at: e.local_position };
+      if (this.menu?.at) this.menuFocus.focus();
+      cx.notify();
+    }).on_hover((hovered, cx) => {
+      if (!hovered) this.endDrag(cx);
+    });
+    if (this.settings) return this.settingsPanel(this.settings);
+    const s = this.state;
+    const tracked = trackAgents(terminals(), this.site);
+    if (s.kind === "loading") return root.child(div().text_color(t.muted).child(s.what));
+    if (s.kind === "error") {
+      return root.child(div().text_color(t.blocked).font_semibold().child("Jira can't load")).child(div().text_color(t.foreground).child(s.message)).child(h_flex().gap(6).child(this.button("retry", "\u21BB Retry", (cx) => this.reload(cx))).child(this.button("settings", "\u2699", (cx) => this.openSettings(cx))));
+    }
+    root.child(
+      h_flex().gap(6).items_center().children(s.boards.map((b) => chip(`board-${b.id}`, b.name, b.id === s.board.id, (cx) => this.selectBoard(cx, b)))).child(div().flex_1()).child(this.button("settings", "\u2699", (cx) => this.openSettings(cx))).child(this.button("reload", "\u21BB", (cx) => this.reload(cx)))
+    );
+    if (s.board.type === "scrum") {
+      root.child(
+        s.sprints.length ? h_flex().gap(6).items_center().children(s.sprints.map((sp) => chip(`sprint-${sp.id}`, sp.name, sp.id === s.sprint?.id, (cx) => this.selectSprint(cx, sp)))) : div().text_color(t.muted).child("No active or future sprints")
+      );
+    }
+    const filters = this.filterRow(s);
+    if (filters) root.child(filters);
+    if (s.notice) root.child(div().text_color(t.blocked).child(s.notice));
+    root.child(
+      h_flex().flex_1().min_h_0().gap(8).items_stretch().children(s.columns.map((col, i) => this.column(s, col, i, tracked)))
+    );
+    const d = this.drag;
+    const lifted = d?.at && s.cards.find((c) => c.key === d.key);
+    if (d?.at && lifted) {
+      root.child(this.cardBody(lifted).absolute().left(d.at.x - d.grab.x).top(d.at.y - d.grab.y).w(d.size.width).shadow_lg().border_color(t.selected));
+    }
+    if (this.detail) root.child(this.detailOverlay(this.detail, tracked));
+    if (this.menu?.at) root.child(this.cardMenu(this.menu.key, this.menu.at, tracked.get(this.menu.key)));
+    if (this.send) root.child(this.sendOverlay(this.send));
+    return root;
+  }
+  visible(cards) {
+    const active = [...this.filter].filter(([id, v]) => v.size && this.config.filters.includes(id));
+    return active.length ? cards.filter((c) => active.every(([id, v]) => filterValues(id, c).some((x) => v.has(x)))) : cards;
+  }
+  toggleFilter(cx, id, value) {
+    const next = new Map(this.filter);
+    const set = new Set(next.get(id));
+    if (!set.delete(value)) set.add(value);
+    next.set(id, set);
+    this.filter = next;
+    cx.notify();
+  }
+  // One caption and a row of toggle chips per filter field; values are the loaded cards' plus any still selected.
+  filterRow(s) {
+    const t = theme();
+    const ids = this.config.filters;
+    if (!ids.length) return null;
+    const last = /* @__PURE__ */ new Set(["Unassigned", "None"]);
+    const groups = ids.map((id) => {
+      const picked = this.filter.get(id) ?? /* @__PURE__ */ new Set();
+      const values = [.../* @__PURE__ */ new Set([...s.cards.flatMap((c) => filterValues(id, c)), ...picked])].sort((a, b) => +last.has(a) - +last.has(b) || a.localeCompare(b));
+      return h_flex().gap(6).items_center().flex_wrap().child(div().text_size(11).font_semibold().text_color(t.dim).child(label(id).toUpperCase())).children(values.map((v) => chip(
+        `filter-${id}-${v}`,
+        PERSON_FIELDS.has(id) && !last.has(v) ? h_flex().gap(6).items_center().child(avatar(v, 16)).child(v) : v,
+        picked.has(v),
+        (cx) => this.toggleFilter(cx, id, v)
+      )));
+    });
+    const any = ids.some((id) => this.filter.get(id)?.size);
+    return h_flex().gap(12).items_center().flex_wrap().children(groups).when(any, (e) => e.child(this.button("filter-clear", "Clear", (cx) => {
+      this.filter = /* @__PURE__ */ new Map();
+      cx.notify();
+    })));
+  }
+  endDrag(cx) {
+    if (!this.drag) return;
+    this.drag = null;
+    cx.notify();
+  }
+  button(id, label2, onClick) {
+    const t = theme();
+    return div().id(id).px(8).py(3).rounded(6).cursor_pointer().flex_none().bg(t.raised).text_color(t.foreground).hover((h) => h.bg(t.hover)).on_click((_, cx) => onClick(cx)).child(label2);
+  }
+  column(s, col, index, tracked) {
+    const t = theme();
+    const all = s.cards.filter((c) => col.statusIds.includes(c.statusId));
+    const cards = this.visible(all);
+    const drag = this.drag;
+    const target = !!drag && drag.over === index && drag.from !== index;
+    return v_flex().id(`col-${index}`).flex_1().h_full().min_w_0().min_h_0().gap(6).p(6).rounded(8).bg(target ? t.selected : t.canvas).on_mouse_move((_, cx) => {
+      if (!this.drag || this.drag.over === index) return;
+      this.drag = { ...this.drag, over: index };
+      cx.notify();
+    }).on_mouse_up("left", (e, cx) => {
+      const d = this.drag;
+      if (!d) return;
+      this.drag = null;
+      cx.notify();
+      if (Math.hypot(e.position.x - d.press.x, e.position.y - d.press.y) < CLICK_SLOP) this.openDetail(cx, d.key);
+      else if (d.from !== index) this.move(cx, d.key, index);
+    }).child(div().text_color(t.muted).font_semibold().child(`${col.name} \xB7 ${cards.length === all.length ? cards.length : `${cards.length} / ${all.length}`}`)).child(v_flex().id(`col-${index}-cards`).flex_1().min_h_0().gap(6).overflow_y_scroll().children(cards.map((c) => this.card(s, c, index, tracked.get(c.key)))));
+  }
+  cardBody(card) {
+    const t = theme();
+    const lines = this.config.card.map((id) => ({ id, text: renderField(id, card) })).filter((l) => l.text);
+    return v_flex().gap(2).p(8).rounded(6).bg(t.raised).border_1().border_color(t.border).children(lines.map((l) => div().text_color(l.id === "summary" ? t.foreground : t.muted).child(l.text)));
+  }
+  card(s, card, column, agent) {
+    const t = theme();
+    const arrow = (dir, step) => {
+      const enabled = column + step >= 0 && column + step < s.columns.length;
+      return div().id(`mv-${card.key}-${dir}`).px(8).rounded(4).text_color(enabled ? t.foreground : t.dim).when(enabled, (e) => e.cursor_pointer().hover((h) => h.bg(t.hover)).on_click((_, cx) => this.move(cx, card.key, column + step))).on_mouse_down("left", (_, cx) => cx.stop_propagation()).child(dir);
+    };
+    return this.cardBody(card).id(`card-${card.key}`).when(this.drag?.key === card.key, (e) => e.opacity(0.25)).when(!!this.drag, (e) => e.cursor_grabbing()).when(!this.drag, (e) => e.cursor_grab()).on_mouse_down("left", (e, cx) => {
+      if (!e.local_position || !e.bounds) return;
+      this.drag = { key: card.key, from: column, over: column, grab: e.local_position, size: { width: e.bounds.width, height: e.bounds.height }, press: e.position, at: null };
+      cx.notify();
+    }).on_mouse_down("right", () => {
+      this.overlay = { kind: "menu", key: card.key, at: null };
+    }).child(h_flex().items_center().gap(4).when(!!agent, (e) => e.child(this.agentBadge(agent, `agent-${card.key}`, false))).child(div().flex_1()).child(arrow("\u2039", -1)).child(arrow("\u203A", 1)));
+  }
+};
+export {
+  Jira as default
+};

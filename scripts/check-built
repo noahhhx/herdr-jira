@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Fail when the committed mods/jira/ is not what `npm run build` makes from src/.
+# Installers copy mods/jira/ straight from git, so a stale build would ship.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+npm run --silent build
+if ! git diff --quiet -- mods/jira || [[ -n $(git ls-files --others --exclude-standard mods/jira) ]]; then
+  git status --short -- mods/jira >&2
+  echo "mods/jira/ is stale: run npm run build and commit it" >&2
+  exit 1
+fi
+echo "mods/jira/ matches src/"

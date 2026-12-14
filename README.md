@@ -97,8 +97,13 @@ scripts/dev-load --fake     # point the mod at the fake Jira (npm run fake) inst
 mod's `main.js`; the mod reads it before `config.json`. A plain `dev-load`
 removes it.
 
-Type declarations for Herdr's runtime land in `dist/gpui-kit.d.ts` on the
-first `scripts/dev-load`; editors pick them up through `tsconfig.json`.
+`npm run build` writes the mod to `mods/jira/`, which is committed so installers
+can copy it as-is. Commit the rebuilt `mods/jira/` with every change to `src/`;
+CI fails when it is stale.
+
+Type declarations for Herdr's runtime land in `mods/jira/gpui-kit.d.ts`
+(gitignored) on the first `scripts/dev-load`; editors pick them up through
+`tsconfig.json`. Screenshots go to `dist/`, also gitignored.
 
 Agents follow `.agents/skills/herdr-jira-verify/SKILL.md`.
 
