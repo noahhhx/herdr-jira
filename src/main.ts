@@ -282,8 +282,18 @@ export default class Jira extends View {
       .child(panel);
   }
 
+  // A card section: title, muted description, then the body.
+  private section(title: string, desc: string, ...body: Element[]): Element {
+    const t = theme();
+    return v_flex().w_full().bg(t.raised).border_1().border_color(t.border).rounded(10).p(16).gap(12)
+      .child(v_flex().gap(2)
+        .child(div().text_size(14).font_semibold().text_color(t.foreground).child(title))
+        .child(div().text_size(12).text_color(t.muted).child(desc)))
+      .children(body);
+  }
+
   // One reorderable list of field ids, bound to a config key.
-  private fieldSection(d: Draft, list: FieldList, title: string): Element {
+  private fieldSection(d: Draft, list: FieldList, title: string, desc: string): Element {
     const t = theme();
     const ids = d[list];
     const move = (i: number, step: number) => {
@@ -291,44 +301,77 @@ export default class Jira extends View {
       [next[i], next[i + step]] = [next[i + step]!, next[i]!];
       return next;
     };
-    const small = (id: string, text: string, enabled: boolean, onClick: (cx: Context) => void) =>
-      div().id(id).px(8).rounded(4).text_color(enabled ? t.foreground : t.dim)
-        .when(enabled, (e) => e.cursor_pointer().hover((h) => h.bg(t.hover)).on_click((_, cx) => onClick(cx))).child(text);
+    const icon = (id: string, text: string, enabled: boolean, danger: boolean, onClick: (cx: Context) => void) =>
+      div().id(id).w(22).h(22).flex_none().rounded(4).flex().items_center().justify_center().text_color(enabled ? t.muted : t.dim)
+        .when(enabled, (e) => e.cursor_pointer().hover((h) => h.bg(t.hover).text_color(danger ? t.blocked : t.foreground)).on_click((_, cx) => onClick(cx))).child(text);
     const row = (id: string, i: number) => // element ids by index: a config may repeat a field id
-      h_flex().gap(6).items_center().child(div().flex_1().text_color(t.foreground).child(id))
-        .child(small(`up-${list}-${i}`, "↑", i > 0, (cx) => this.draft(cx, { [list]: move(i, -1) })))
-        .child(small(`down-${list}-${i}`, "↓", i < ids.length - 1, (cx) => this.draft(cx, { [list]: move(i, 1) })))
-        .child(small(`rm-${list}-${i}`, "✕", ids.length > 1, (cx) => this.draft(cx, { [list]: ids.filter((_, j) => j !== i) })));
+      h_flex().id(`row-${list}-${i}`).gap(8).items_center().px(10).py(6).hover((h) => h.bg(t.hover))
+        .when(i < ids.length - 1, (e) => e.border_b_1().border_color(t.border))
+        .child(div().w(20).flex_none().text_size(11).text_color(t.dim).child(String(i + 1)))
+        .child(h_flex().flex_1().min_w_0().gap(8).items_center()
+          .child(div().text_color(t.foreground).child(label(id)))
+          .when(label(id).toLowerCase() !== id.toLowerCase(), (e) => e.child(div().text_size(11).text_color(t.dim).child(id))))
+        .child(h_flex().gap(2).flex_none()
+          .child(icon(`up-${list}-${i}`, "↑", i > 0, false, (cx) => this.draft(cx, { [list]: move(i, -1) })))
+          .child(icon(`down-${list}-${i}`, "↓", i < ids.length - 1, false, (cx) => this.draft(cx, { [list]: move(i, 1) })))
+          .child(icon(`rm-${list}-${i}`, "✕", ids.length > 1, true, (cx) => this.draft(cx, { [list]: ids.filter((_, j) => j !== i) }))));
     const addable = KNOWN_FIELDS.filter((f) => !ids.includes(f));
-    return v_flex().gap(8)
-      .child(div().text_color(t.muted).font_semibold().child(title))
-      .child(v_flex().gap(2).children(ids.map(row)))
-      .child(h_flex().gap(6).items_center().flex_wrap().children(addable.map((f) => chip(`add-${list}-${f}`, `+ ${f}`, false, (cx) => this.draft(cx, { [list]: [...ids, f] })))))
-      .child(h_flex().gap(6).items_center().child(div().flex_1().child(this.textField(this.fieldInput[list]))).child(this.button(`add-custom-${list}`, "Add", (cx) => this.addField(cx, list))));
+    const pill = (f: string) =>
+      div().id(`add-${list}-${f}`).px(8).py(3).rounded(12).flex_none().border_1().border_dashed().border_color(t.border)
+        .text_size(12).text_color(t.muted).cursor_pointer().hover((h) => h.bg(t.hover).text_color(t.foreground))
+        .on_click((_, cx) => this.draft(cx, { [list]: [...ids, f] })).child(`+ ${label(f)}`);
+    return this.section(title, desc,
+      v_flex().w_full().border_1().border_color(t.border).rounded(8).overflow_hidden().children(ids.map(row)),
+      v_flex().gap(8)
+        .child(div().text_size(12).text_color(t.muted).child("Add field"))
+        .when(addable.length > 0, (e) => e.child(h_flex().gap(6).items_center().flex_wrap().children(addable.map(pill))))
+        .child(h_flex().gap(8).items_center()
+          .child(div().flex_1().child(this.textField(this.fieldInput[list])))
+          .child(div().id(`add-custom-${list}`).px(12).py(6).rounded(6).flex_none().cursor_pointer().border_1().border_color(t.border)
+            .bg(t.raised).text_color(t.foreground).hover((h) => h.bg(t.hover)).on_click((_, cx) => this.addField(cx, list)).child("Add"))));
   }
 
   private textField(state: InputState): Element {
     const t = theme();
-    return Input.new(state).px(8).py(4).rounded(6).bg(t.input).border_1().border_color(t.border).text_color(t.foreground);
+    return Input.new(state).px(10).py(6).rounded(6).bg(t.input).border_1().border_color(t.border).text_color(t.foreground);
   }
 
-  // Edit the settings panel, as one section per config key.
+  // Edit the settings panel, as one card per config key.
   private settingsPanel(d: Draft): Element {
     const t = theme();
-    const heading = (text: string) => div().text_color(t.muted).font_semibold().child(text);
     const toggle = (b: number) => (d.boards.includes(b) ? d.boards.filter((x) => x !== b) : [...d.boards, b]);
     const ids = [...d.available.map((b) => b.id), ...d.boards.filter((id) => !d.available.some((b) => b.id === id))];
-    return v_flex().id("settings").size_full().bg(t.surface).p(10).gap(8).text_size(13).overflow_y_scroll()
-      .child(div().text_color(t.foreground).font_semibold().child("Settings"))
-      .child(heading("Boards"))
-      .child(d.boardsError ? div().text_color(t.blocked).child(d.boardsError) : h_flex().gap(6).items_center().flex_wrap()
-        .children(ids.map((id) => chip(`sb-${id}`, d.available.find((b) => b.id === id)?.name ?? `#${id}`, d.boards.includes(id), (cx) => this.draft(cx, { boards: toggle(id) }))))
-        .child(d.boards.length ? div() : div().text_color(t.muted).child("none selected: all boards in project")))
-      .children(LISTS.map(([list, title]) => this.fieldSection(d, list, title)))
-      .child(heading("Credentials file"))
-      .child(this.textField(this.credsInput))
-      .when(!!d.error, (e) => e.child(div().text_color(t.blocked).child(d.error!)))
-      .child(h_flex().gap(6).child(this.button("save", d.saving ? "Saving…" : "Save", (cx) => this.save(cx))).child(this.button("cancel", "Cancel", (cx) => this.closeSettings(cx))));
+    const pill = (id: number) => {
+      const on = d.boards.includes(id);
+      const name = d.available.find((b) => b.id === id)?.name ?? `#${id}`;
+      return div().id(`sb-${id}`).px(10).py(4).rounded(14).flex_none().border_1().cursor_pointer()
+        .border_color(on ? t.accent : t.border).bg(on ? t.selected : t.raised).text_color(on ? t.foreground : t.muted)
+        .hover((h) => h.bg(on ? t.selected : t.hover)).on_click((_, cx) => this.draft(cx, { boards: toggle(id) }))
+        .child(on ? `✓ ${name}` : name);
+    };
+    const note = (text: string) => div().px(10).py(6).rounded(6).border_1().border_color(t.blocked).text_color(t.blocked).text_size(12).child(text);
+    const boards = this.section("Boards", "Boards shown in the board picker. None selected shows every board in the project.",
+      d.boardsError ? note(d.boardsError) : h_flex().gap(6).items_center().flex_wrap().children(ids.map(pill)),
+      ...(d.boards.length || d.boardsError ? [] : [div().text_size(12).text_color(t.muted).child("None selected: all boards in the project.")]));
+    const creds = this.section("Credentials", "Path to the JSON file with site, email, token and project.", this.textField(this.credsInput));
+    const save = div().id("save").px(14).py(6).rounded(6).flex_none().font_semibold().bg(t.accent).text_color(t.accent_foreground)
+      .when(d.saving, (e) => e.opacity(0.6))
+      .when(!d.saving, (e) => e.cursor_pointer().hover((h) => h.bg(t.solid)).on_click((_, cx) => this.save(cx)))
+      .child(d.saving ? "Saving…" : "Save");
+    const cancel = div().id("cancel").px(14).py(6).rounded(6).flex_none().cursor_pointer().text_color(t.muted)
+      .hover((h) => h.bg(t.hover).text_color(t.foreground)).on_click((_, cx) => this.closeSettings(cx)).child("Cancel");
+    const header = h_flex().w_full().items_center().gap(12)
+      .child(v_flex().flex_1().min_w_0().gap(2)
+        .child(div().text_size(18).font_semibold().text_color(t.foreground).child("Jira settings"))
+        .child(div().text_size(12).text_color(t.muted).child(this.snapshot?.path ?? "")))
+      .child(h_flex().gap(6).flex_none().child(cancel).child(save));
+    return v_flex().id("settings").size_full().bg(t.canvas).text_size(13).overflow_y_scroll().items_center()
+      .child(v_flex().w_full().max_w(720).mx_auto().p(24).gap(20)
+        .child(header)
+        .when(!!d.error, (e) => e.child(note(d.error!)))
+        .child(boards)
+        .children(LISTS.map(([list, title]) => this.fieldSection(d, list, title, list === "card" ? "Fields on each card, top to bottom." : "Rows in the issue detail view.")))
+        .child(creds));
   }
 
   private selectBoard(cx: Context, board: Board) {
