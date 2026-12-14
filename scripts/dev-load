@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Build herdr-jira and hot-load it into the running Herdr window as mods/jira.
+#
+#   scripts/dev-load          bundle, type-check, install, fail on any mod error
+#   scripts/dev-load --show   also show it in a "jira dev" tab (reused if open)
+#                             and save a screenshot; prints the PNG path
+#
+# Safe to rerun: installs replace files in place and the app reloads the mod.
+set -euo pipefail
+
+repo=$(cd "$(dirname "$0")/.." && pwd)
+cd "$repo"
+if ! command -v npm >/dev/null || ! command -v jq >/dev/null || [[ ! -d node_modules ]]; then
+  exec devenv shell -- "$repo/scripts/dev-load" "$@"
+fi
+
+app_home=${HERDR_APP_HOME:-$HOME/.config/herdr-app}
+dest=$app_home/mods/jira
+tab_name="jira dev"
+
+npm run --silent build
+# check also writes dist/gpui-kit.d.ts, which the type-check reads.
+herdr-app check dist
+npm run --silent typecheck
+
+mkdir -p "$dest"
+cp dist/mod.json dist/main.js "$dest/"
+
+herdr-app check "$dest"
+errors=$(herdr-app status | jq -c '.errors')
+if [[ $errors != "[]" ]]; then
+  echo "herdr-app status reports errors: $errors" >&2
+  exit 1
+fi
+echo "installed: $dest"
+
+[[ ${1:-} == --show ]] || exit 0
+
+tab=$(herdr-app ls | jq -r --arg n "$tab_name" \
+  'first(.spaces[] | select(.machine == null) | .tabs[] | select(.name == $n) | .id) // empty')
+if [[ -n $tab ]]; then
+  herdr-app do tab.select --id "$tab" >/dev/null
+  echo "tab: $tab (reused)"
+else
+  tab=$(herdr-app do tab.new --name "$tab_name" --mod jira | jq -r '.tab')
+  echo "tab: $tab (new)"
+fi
+# Let the view settle (async work, reload) before the shot.
+sleep 1
+herdr-app shot "$repo/dist/jira-shot.png"
