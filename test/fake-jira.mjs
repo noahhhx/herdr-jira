@@ -16,6 +16,7 @@ class HttpError extends Error {
 }
 const bad = (...m) => new HttpError(400, ...m);
 const notFound = () => new HttpError(404, 'Issue does not exist or you do not have permission to see it.');
+const LOGIN_REQUIRED = 'Client must be authenticated to access this resource.';
 const errBody = (messages, errors = {}) => ({ errorMessages: messages, errors });
 
 export async function startFakeJira({ port = 0 } = {}) {
@@ -65,11 +66,15 @@ export async function startFakeJira({ port = 0 } = {}) {
 
   const renderIssue = (i, wanted) => {
     const all = fieldsOf(i);
-    const out = { id: i.id, key: i.key, self: `${base}${API}/issue/${i.id}` };
-    if (wanted) {
-      const keys = wanted.includes('*all') || wanted.includes('*navigable') ? Object.keys(all) : wanted.filter((k) => k in all);
-      out.fields = Object.fromEntries(keys.map((k) => [k, all[k]]));
-    }
+    // Like Jira: a search without `fields` returns bare ids; anything else adds self, and key only when asked for.
+    const out = { id: i.id };
+    if (!wanted.some((k) => k !== 'id')) return out;
+    const everything = wanted.includes('*all') || wanted.includes('*navigable');
+    out.expand = 'operations,versionedRepresentations,editmeta,changelog,renderedFields';
+    out.self = `${base}${API}/issue/${i.id}`;
+    if (everything || wanted.includes('key')) out.key = i.key;
+    const keys = everything ? Object.keys(all) : wanted.filter((k) => k in all);
+    if (keys.length) out.fields = Object.fromEntries(keys.map((k) => [k, all[k]]));
     return out;
   };
 
@@ -93,6 +98,7 @@ export async function startFakeJira({ port = 0 } = {}) {
   };
 
   // ---- minimal JQL ----
+  const KNOWN_FIELDS = ['project', 'status', 'assignee'];
   const tokenize = (src) => {
     const re = /\s*(?:("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')|(!=|=|,|\(|\))|([^\s=!(),"']+(?:\(\))?))/y;
     const out = [];
@@ -124,12 +130,18 @@ export async function startFakeJira({ port = 0 } = {}) {
         if (!kw('AND')) throw fail(`expecting AND but got '${toks[p].v}'.`);
         p++;
       }
+      while (toks[p]?.v === '(' && toks[p].t === 'op') p++;
+      if (p >= toks.length) throw fail('Expecting a field name at the end of the query.');
       const f = toks[p++];
       const op = toks[p++];
       const v = toks[p++];
-      if (f?.t !== 'word') throw fail('expecting a field name.');
+      if (f.t !== 'word') throw fail(`Expecting a field name but got '${f.v}'.`);
       const field = f.v.toLowerCase();
-      if (!['project', 'status', 'assignee'].includes(field)) throw fail(`The field '${f.v}' does not exist or you do not have permission to view it.`);
+      // Jira treats a field it can't resolve as matching nothing rather than as an error.
+      if (!KNOWN_FIELDS.includes(field)) {
+        clauses.push({ field, unknown: true });
+        continue;
+      }
       if (op?.t !== 'op' || !['=', '!='].includes(op.v)) throw fail(`The operator '${op?.v ?? ''}' is not supported by this fake; use = or !=.`);
       if (!v || v.t === 'op') throw fail('expecting a value.');
       clauses.push({ field, neg: op.v === '!=', value: v.v, quoted: v.t === 'str' });
@@ -140,7 +152,7 @@ export async function startFakeJira({ port = 0 } = {}) {
         if (order.length) p++;
         const f = toks[p++];
         const field = f?.v?.toLowerCase();
-        if (!['key', 'updated'].includes(field)) throw fail(`ORDER BY supports only key and updated, got '${f?.v ?? ''}'.`);
+        if (!['key', 'updated', 'created'].includes(field)) throw fail(`ORDER BY supports only key, updated and created, got '${f?.v ?? ''}'.`);
         let dir = 'asc';
         if (kw('ASC') || kw('DESC')) dir = toks[p++].v.toLowerCase();
         order.push({ field, dir });
@@ -151,6 +163,7 @@ export async function startFakeJira({ port = 0 } = {}) {
   };
 
   const matcher = (c) => {
+    if (c.unknown) return () => false;
     const lc = c.value.toLowerCase();
     const isEmpty = !c.quoted && lc === 'empty';
     let test;
@@ -177,7 +190,7 @@ export async function startFakeJira({ port = 0 } = {}) {
     const specs = order.length ? order : [{ field: 'key', dir: 'asc' }];
     return [...list].sort((a, b) => {
       for (const { field, dir } of specs) {
-        const d = field === 'key' ? issueNum(a) - issueNum(b) : a.updated < b.updated ? -1 : a.updated > b.updated ? 1 : 0;
+        const d = field === 'key' ? issueNum(a) - issueNum(b) : a[field] < b[field] ? -1 : a[field] > b[field] ? 1 : 0;
         if (d) return dir === 'desc' ? -d : d;
       }
       return 0;
@@ -198,25 +211,25 @@ export async function startFakeJira({ port = 0 } = {}) {
     {
       method: 'GET',
       template: `${API}/myself`,
+      anonymous: () => ({ status: 401, body: LOGIN_REQUIRED }),
       handle: () => ({ status: 200, body: { ...userDetails(), self: `${base}${API}/user?accountId=${model.user.accountId}` } }),
     },
     {
       method: 'GET',
       template: `${API}/search/jql`,
-      handle: ({ q }) => {
+      handle: ({ q, principal }) => {
         const token = q.get('nextPageToken');
         const page = token ? decodeToken(token) : null;
-        const jql = page ? page.jql : q.get('jql');
-        if (jql === null) throw bad("The 'jql' query parameter is required.");
+        const jql = page ? page.jql : (q.get('jql') ?? '');
         const { clauses, order } = parseJql(jql);
         if (!clauses.length) throw bad('Unbounded JQL queries are not allowed here. Please add a search restriction to your query.');
         const max = intParam(q, 'maxResults', 50, 1);
-        const tests = clauses.map(matcher);
+        const tests = principal === 'anonymous' ? [() => false] : clauses.map(matcher);
         const hits = sortIssues(model.issues.filter((i) => tests.every((t) => t(i))), order);
         const offset = page?.offset ?? 0;
         const slice = hits.slice(offset, offset + max);
         const wanted = fieldList(q) ?? ['id'];
-        const body = { issues: slice.map((i) => renderIssue(i, wanted.length === 1 && wanted[0] === 'id' ? null : wanted)) };
+        const body = { issues: slice.map((i) => renderIssue(i, wanted)) };
         const more = offset + max < hits.length;
         if (more) body.nextPageToken = encodeToken({ offset: offset + max, jql });
         body.isLast = !more;
@@ -226,11 +239,13 @@ export async function startFakeJira({ port = 0 } = {}) {
     {
       method: 'GET',
       template: `${API}/issue/{issueIdOrKey}`,
+      anonymous: () => { throw notFound(); },
       handle: ({ params, q }) => ({ status: 200, body: renderIssue(findIssue(params.issueIdOrKey), fieldList(q) ?? ['*all']) }),
     },
     {
       method: 'GET',
       template: `${API}/issue/{issueIdOrKey}/transitions`,
+      anonymous: () => { throw notFound(); },
       handle: ({ params }) => {
         const i = findIssue(params.issueIdOrKey);
         const transitions = model.transitions
@@ -252,6 +267,7 @@ export async function startFakeJira({ port = 0 } = {}) {
     {
       method: 'POST',
       template: `${API}/issue/{issueIdOrKey}/transitions`,
+      anonymous: () => { throw notFound(); },
       handle: ({ params, json }) => {
         const i = findIssue(params.issueIdOrKey);
         const v = validateRequest('POST', `${API}/issue/{issueIdOrKey}/transitions`, json);
@@ -268,6 +284,7 @@ export async function startFakeJira({ port = 0 } = {}) {
     {
       method: 'GET',
       template: `${API}/issue/{issueIdOrKey}/comment`,
+      anonymous: () => { throw notFound(); },
       handle: ({ params, q }) => {
         const i = findIssue(params.issueIdOrKey);
         const startAt = intParam(q, 'startAt', 0, 0);
@@ -281,6 +298,7 @@ export async function startFakeJira({ port = 0 } = {}) {
     {
       method: 'POST',
       template: `${API}/issue/{issueIdOrKey}/comment`,
+      anonymous: () => { throw notFound(); },
       handle: ({ params, json }) => {
         const i = findIssue(params.issueIdOrKey);
         const v = validateRequest('POST', `${API}/issue/{issueIdOrKey}/comment`, json);
@@ -317,15 +335,16 @@ export async function startFakeJira({ port = 0 } = {}) {
     });
 
   const send = (res, status, body, headers = {}) => {
-    const payload = body === undefined ? '' : JSON.stringify(body);
-    res.writeHead(status, { 'content-type': 'application/json', ...headers });
+    const text = typeof body === 'string';
+    const payload = body === undefined ? '' : text ? body : JSON.stringify(body);
+    res.writeHead(status, { 'content-type': text ? 'text/plain' : 'application/json', ...headers });
     res.end(payload);
   };
 
   const faultResponse = (status) => ({
     status,
     headers: status === 429 ? { 'retry-after': '1' } : {},
-    body: errBody([status === 429 ? 'Rate limit exceeded.' : status === 401 ? 'Client must be authenticated to access this resource.' : 'Injected fault.']),
+    body: status === 401 ? LOGIN_REQUIRED : errBody([status === 429 ? 'Rate limit exceeded.' : 'Injected fault.']),
   });
 
   const server = http.createServer(async (req, res) => {
@@ -362,8 +381,10 @@ export async function startFakeJira({ port = 0 } = {}) {
         out = faultResponse(fault.status);
       } else {
         const expected = 'Basic ' + Buffer.from(`${model.auth.email}:${model.auth.token}`).toString('base64');
-        if (req.headers.authorization !== expected) {
-          out = faultResponse(401);
+        // Missing or wrong credentials make an anonymous principal, as in Jira: it is not rejected, it just sees nothing.
+        const principal = req.headers.authorization === expected ? 'user' : 'anonymous';
+        if (principal === 'anonymous' && matched.anonymous) {
+          out = matched.anonymous();
         } else {
           let json;
           if (req.method === 'POST') {
@@ -374,7 +395,7 @@ export async function startFakeJira({ port = 0 } = {}) {
             }
             if (json === undefined || json === null || typeof json !== 'object') throw bad('Request body is required.');
           }
-          out = matched.handle({ params: url.pathname.match(matched.re).groups, q: url.searchParams, json });
+          out = matched.handle({ params: url.pathname.match(matched.re).groups, q: url.searchParams, json, principal });
         }
       }
     } catch (e) {
@@ -385,7 +406,8 @@ export async function startFakeJira({ port = 0 } = {}) {
       out = { status: e.status, body: errBody(e.messages) };
     }
 
-    if (matched) {
+    // Plain-text bodies (the 401) have no schema to check.
+    if (matched && typeof out.body !== 'string') {
       const violations = validateResponse(matched.method, matched.template, out.status, out.body);
       if (violations.length) {
         console.error(`fake-jira: SPEC VIOLATION in ${req.method} ${url.pathname} -> ${out.status}:\n  ${violations.join('\n  ')}`);

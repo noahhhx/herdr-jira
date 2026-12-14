@@ -56,16 +56,21 @@ async function call(method, template, { path = template, query, body, auth = bas
     body: body && JSON.stringify(body),
   });
   const text = await res.text();
-  const json = text ? JSON.parse(text) : undefined;
+  // Jira's 401 body is plain text whatever its content-type says, so fall back to the raw text.
+  let json = text || undefined;
+  let isJson = false;
+  try {
+    if (text) (json = JSON.parse(text)), (isJson = true);
+  } catch {}
   if (expect !== undefined) assert.equal(res.status, expect, text);
-  assert.deepEqual(validateResponse(method, template, res.status, json), [], `${method} ${path} -> ${res.status} violates the spec`);
+  if (isJson || !text) assert.deepEqual(validateResponse(method, template, res.status, json), [], `${method} ${path} -> ${res.status} violates the spec`);
   return { status: res.status, body: json, headers: res.headers };
 }
 
 const issuePath = (key) => `${A}/issue/${key}`;
 const jqlAll = () => `project = ${target.project}`;
 
-async function searchAll(jql, maxResults, fields = 'summary,status') {
+async function searchAll(jql, maxResults, fields = 'key,summary,status') {
   const keys = [];
   let pages = 0;
   let token;
@@ -94,9 +99,14 @@ describe('jira contract', { skip: Boolean(target.skip) }, () => {
     if (!LIVE) assert.equal(body.emailAddress, 'fake@example.com');
   });
 
-  it('rejects missing and wrong credentials with 401', async () => {
-    await call('GET', T.myself, { auth: null, expect: 401 });
-    await call('GET', T.search, { auth: basic({ ...target, token: 'wrong' }), query: { jql: jqlAll() }, expect: 401 });
+  it('myself without credentials is a plain-text 401', async () => {
+    const r = await call('GET', T.myself, { auth: null, expect: 401 });
+    assert.equal(r.body, 'Client must be authenticated to access this resource.');
+  });
+
+  it('search with wrong credentials is anonymous: 200 and no issues', async () => {
+    const { body } = await call('GET', T.search, { auth: basic({ ...target, token: 'wrong' }), query: { jql: jqlAll(), fields: 'key' }, expect: 200 });
+    assert.deepEqual(body, { issues: [], isLast: true });
   });
 
   it('search pages through every issue exactly once', async () => {
@@ -112,23 +122,48 @@ describe('jira contract', { skip: Boolean(target.skip) }, () => {
   });
 
   it('search honors fields and ORDER BY', async () => {
-    const { body } = await call('GET', T.search, { query: { jql: `${jqlAll()} ORDER BY key DESC`, fields: 'summary', maxResults: '2' }, expect: 200 });
+    const { body } = await call('GET', T.search, { query: { jql: `${jqlAll()} ORDER BY key DESC`, fields: 'key,summary', maxResults: '2' }, expect: 200 });
     for (const i of body.issues) assert.deepEqual(Object.keys(i.fields), ['summary']);
     if (!LIVE) assert.deepEqual(body.issues.map((i) => i.key), ['DEMO-7', 'DEMO-6']);
   });
 
-  it('bad or unbounded JQL is 400', async () => {
-    await call('GET', T.search, { expect: 400 });
-    await call('GET', T.search, { query: { jql: 'ORDER BY created DESC' }, expect: 400 });
-    await call('GET', T.search, { query: { jql: `${jqlAll()} AND nosuchfield = 1` }, expect: 400 });
-    await call('GET', T.search, { query: { jql: `${jqlAll()} AND ((` }, expect: 400 });
+  it('search without fields returns only issue ids', async () => {
+    const { body } = await call('GET', T.search, { query: { jql: jqlAll(), maxResults: '2' }, expect: 200 });
+    for (const i of body.issues) assert.deepEqual(Object.keys(i), ['id']);
+  });
+
+  it('search with fields=key returns key and self but no fields', async () => {
+    const { body } = await call('GET', T.search, { query: { jql: jqlAll(), fields: 'key', maxResults: '2' }, expect: 200 });
+    for (const i of body.issues) {
+      assert.match(i.key, /^[A-Z][A-Z0-9]*-\d+$/);
+      assert.ok(i.id && i.self);
+      assert.equal(i.fields, undefined);
+    }
+  });
+
+  it('unbounded JQL is 400', async () => {
+    const unbounded = 'Unbounded JQL queries are not allowed here. Please add a search restriction to your query.';
+    for (const query of [undefined, { jql: 'ORDER BY created DESC' }]) {
+      const { body } = await call('GET', T.search, { query, expect: 400 });
+      assert.deepEqual(body, { errorMessages: [unbounded], errors: {} });
+    }
+  });
+
+  it('JQL syntax error is 400', async () => {
+    const { body } = await call('GET', T.search, { query: { jql: `${jqlAll()} AND ((` }, expect: 400 });
+    assert.deepEqual(body, { errorMessages: ['Error in the JQL Query: Expecting a field name at the end of the query.'], errors: {} });
+  });
+
+  it('unknown JQL field matches nothing instead of failing', async () => {
+    const { body } = await call('GET', T.search, { query: { jql: `${jqlAll()} AND nosuchfield = 1` }, expect: 200 });
+    assert.deepEqual(body, { issues: [], isLast: true });
   });
 
   it('GET issue, transitions and comments for a real issue', async () => {
-    const { body: found } = await call('GET', T.search, { query: { jql: jqlAll(), maxResults: '1' }, expect: 200 });
+    const { body: found } = await call('GET', T.search, { query: { jql: jqlAll(), fields: 'key', maxResults: '1' }, expect: 200 });
     if (!found.issues.length) return;
     const key = found.issues[0].key;
-    const { body: issue } = await call('GET', T.issue, { path: issuePath(key), query: { fields: 'summary,status,assignee' }, expect: 200 });
+    const { body: issue } = await call('GET', T.issue, { path: issuePath(key), query: { fields: 'key,summary,status,assignee' }, expect: 200 });
     assert.equal(issue.key, key);
     assert.ok(issue.fields.status.name);
     const { body: tr } = await call('GET', T.transitions, { path: `${issuePath(key)}/transitions`, expect: 200 });
