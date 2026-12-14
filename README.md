@@ -45,7 +45,8 @@ one), and set the credentials path. Save writes the file in place and reloads;
 it refuses if the file changed on disk since the panel opened.
 
 Commands (`herdr-app do ...`, or bind them in `keys.json`): `jira.reload`,
-`jira.settings`, `jira.open:KEY` (the issue overlay), `jira.move:KEY:next` and `jira.move:KEY:prev`.
+`jira.settings`, `jira.open:KEY` (the issue overlay), `jira.move:KEY:next`, `jira.move:KEY:prev`,
+`jira.filter:FIELD:VALUE` (toggle a filter chip) and `jira.filter` (clear filters).
 
 ## Develop
 

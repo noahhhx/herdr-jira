@@ -136,9 +136,13 @@ export default class Jira extends View {
     this.reload(cx);
     cx.spawn(async (cx) => {
       for (;;) {
-        // "reload", "settings", "open KEY", "move KEY next|prev"
-        const [cmd, key, dir] = (await nextCommand()).split(/[\s:]+/);
+        // "reload", "settings", "open KEY", "move KEY next|prev", "filter FIELD VALUE" (toggle), "filter" (clear)
+        const raw = await nextCommand();
+        const [cmd, key, dir] = raw.split(/[\s:]+/);
+        const toggle = /^filter[\s:]+([^\s:]+)[\s:]+(.+)$/.exec(raw);
         if (cmd === "reload") this.reload(cx);
+        else if (toggle) this.toggleFilter(cx, toggle[1]!, toggle[2]!);
+        else if (cmd === "filter") this.filter = new Map();
         else if (cmd === "settings") this.openSettings(cx);
         else if (cmd === "open" && key) this.openDetail(cx, key);
         else if (cmd === "move" && key && (dir === "next" || dir === "prev")) this.moveBy(cx, key, dir === "next" ? 1 : -1);
@@ -722,7 +726,7 @@ export default class Jira extends View {
   }
 
   private visible(cards: Card[]): Card[] {
-    const active = [...this.filter].filter(([, v]) => v.size);
+    const active = [...this.filter].filter(([id, v]) => v.size && this.config!.filters.includes(id)); // a field dropped from the config has no chips to clear it
     return active.length ? cards.filter((c) => active.every(([id, v]) => filterValues(id, c).some((x) => v.has(x)))) : cards;
   }
 
@@ -751,7 +755,7 @@ export default class Jira extends View {
           PERSON_FIELDS.has(id) && !last.has(v) ? h_flex().gap(6).items_center().child(avatar(v, 16)).child(v) : v,
           picked.has(v), (cx) => this.toggleFilter(cx, id, v))));
     });
-    const any = [...this.filter.values()].some((v) => v.size);
+    const any = ids.some((id) => this.filter.get(id)?.size);
     return h_flex().gap(12).items_center().flex_wrap().children(groups)
       .when(any, (e) => e.child(this.button("filter-clear", "Clear", (cx) => { this.filter = new Map(); cx.notify(); })));
   }
