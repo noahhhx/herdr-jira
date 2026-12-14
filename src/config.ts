@@ -1,0 +1,74 @@
+// ~/.config/herdr-jira/config.json and the credentials file it points at,
+// parsed at the boundary into typed values. A dev.json next to the installed
+// main.js (written by `scripts/dev-load --fake`) is read instead when present.
+
+import { appHome, home, readTextFile } from "herdr";
+
+export interface Config {
+  credentials: string;
+  boards: number[];
+  card: string[];
+}
+
+export interface Credentials {
+  site: string;
+  email: string;
+  token: string;
+  project: string;
+}
+
+export const DEFAULT_CONFIG: Config = {
+  credentials: "~/.config/herdr-jira/credentials.json",
+  boards: [],
+  card: ["key", "summary", "assignee", "priority"],
+};
+
+export class ConfigError extends Error {}
+
+const expand = (path: string) => (path.startsWith("~/") ? home() + path.slice(1) : path);
+
+function parseJson(text: string, source: string): Record<string, unknown> {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch (e) {
+    throw new ConfigError(`${source}: invalid JSON (${(e as Error).message})`);
+  }
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new ConfigError(`${source}: expected a JSON object`);
+  return raw as Record<string, unknown>;
+}
+
+export function parseConfig(text: string | null, source: string): Config {
+  if (text === null) return DEFAULT_CONFIG;
+  const raw = parseJson(text, source);
+  const unknown = Object.keys(raw).filter((k) => !Object.hasOwn(DEFAULT_CONFIG, k));
+  if (unknown.length) throw new ConfigError(`${source}: unknown key "${unknown[0]}" (expected credentials, boards, card)`);
+  const credentials = raw.credentials ?? DEFAULT_CONFIG.credentials;
+  if (typeof credentials !== "string" || !credentials) throw new ConfigError(`${source}: "credentials" must be a file path`);
+  const boards = raw.boards ?? DEFAULT_CONFIG.boards;
+  if (!Array.isArray(boards) || !boards.every((b) => Number.isInteger(b) && (b as number) > 0)) throw new ConfigError(`${source}: "boards" must be an array of board ids (positive integers)`);
+  const card = raw.card ?? DEFAULT_CONFIG.card;
+  if (!Array.isArray(card) || !card.length || !card.every((f) => typeof f === "string" && f)) throw new ConfigError(`${source}: "card" must be a non-empty array of field ids`);
+  return { credentials, boards: boards as number[], card: card as string[] };
+}
+
+export async function loadConfig(): Promise<Config> {
+  const dev = appHome() + "/mods/jira/dev.json";
+  const devText = await readTextFile(dev);
+  if (devText !== null) return parseConfig(devText, dev);
+  const path = home() + "/.config/herdr-jira/config.json";
+  return parseConfig(await readTextFile(path), path);
+}
+
+export async function loadCredentials(config: Config): Promise<Credentials> {
+  const path = expand(config.credentials);
+  const text = await readTextFile(path);
+  if (text === null) throw new ConfigError(`credentials file not found: ${path} (create it with scripts/creds-init)`);
+  const raw = parseJson(text, path);
+  const field = (k: string): string => {
+    const v = raw[k];
+    if (typeof v !== "string" || !v) throw new ConfigError(`${path}: "${k}" must be a non-empty string`);
+    return v;
+  };
+  return { site: field("site").replace(/\/$/, ""), email: field("email"), token: field("token"), project: field("project") };
+}
