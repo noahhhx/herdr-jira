@@ -71,6 +71,14 @@ describe('trackAgents', () => {
     ], SITE);
     assert.deepEqual([...m], [['DEMO-1', { address: 't1', status: 'working', program: 'pi' }]]);
   });
+  it('drops a shell with no status (its agent has exited) but keeps a plain command', () => {
+    const m = agent.trackAgents([
+      t('s1', 'K-1', null, { program: { name: 'zsh', shell: true } }),
+      t('s2', 'K-2', 'working', { program: { name: 'zsh', shell: true } }),
+      t('s3', 'K-3', null, { program: { name: 'sleep', shell: false } }),
+    ], SITE);
+    assert.deepEqual([...m.keys()], ['K-2', 'K-3']);
+  });
   it('keeps the most urgent of several for one key', () => {
     const m = agent.trackAgents([t('a', 'K-1', 'idle'), t('b', 'K-1', 'blocked'), t('c', 'K-1', 'working'), t('d', 'K-1', null)], SITE);
     assert.equal(m.get('K-1').address, 'b');
@@ -91,10 +99,54 @@ describe('launch', () => {
     assert.match(agent.newId('sp'), /^sp[0-9a-f]{32}$/);
     assert.match(agent.newId('tb'), /^tb[0-9a-f]{32}$/);
   });
-  it('spaceIn matches a local space by folder', () => {
-    const spaces = [{ id: 'a', folder: '/w', machine: 'vps' }, { id: 'b', folder: '/w', machine: null }];
-    assert.equal(agent.spaceIn(spaces, '/w'), 'b');
-    assert.equal(agent.spaceIn(spaces, '/other'), undefined);
+  it('launchArgs wraps by the shell: fish, other shells, sh family', () => {
+    const l = { folder: '/w', spaceId: 'sp1', tabId: 'tb1', key: 'K-1', site: SITE, command: ['pi'], task: 't' };
+    const tail = (shell) => agent.launchArgs({ ...l, shell }).slice(agent.launchArgs({ ...l, shell }).indexOf('--') + 1);
+    assert.deepEqual(tail('/usr/bin/fish'), ['/usr/bin/fish', '-ic', 'and $argv; set -l f (status fish-path); exec $f -i', 'pi', 't']);
+    assert.deepEqual(tail('/bin/nu'), ['/bin/sh', '-c', '"$@"; exec "$0" -i', '/bin/nu', 'pi', 't']);
+    for (const sh of ['bash', 'zsh', 'sh', 'dash', 'ksh']) assert.deepEqual(tail(`/x/${sh}`).slice(0, 4), [`/x/${sh}`, '-ic', '"$@"; exec "$0" -i', `/x/${sh}`]);
+  });
+});
+
+describe('spaceFor', () => {
+  const spaces = [
+    { id: 'remote', machine: 'vps', tabs: [{ id: 't0' }] },
+    { id: 'a', machine: null, folder: '/elsewhere', tabs: [{ id: 't1' }] },
+    { id: 'b', machine: null, folder: '/x', tabs: [{ id: 't2' }, { id: 't3' }] },
+  ];
+  const pane = (tab, cwd, terminal = 'tm') => ({ tab, cwd, terminal });
+  it('reuses the space of the first local pane in the folder, ignoring trailing slashes', () => {
+    assert.equal(agent.spaceFor(spaces, [pane('t1', '/other'), pane('t3', '/w/p/'), pane('t1', '/w/p')], '/w/p'), 'b');
+    assert.equal(agent.spaceFor(spaces, [pane('t1', '/w/p')], '/w/p/'), 'a');
+  });
+  it('skips remote spaces, mod panes and panes without a folder; none means undefined', () => {
+    assert.equal(agent.spaceFor(spaces, [pane('t0', '/w'), pane('t1', '/w', null), pane('t2', null)], '/w'), undefined);
+    assert.equal(agent.spaceFor(spaces, [], '/w'), undefined);
+    assert.equal(agent.spaceFor(spaces, [pane('t2', '/w/p')], '/'), undefined);
+  });
+});
+
+describe('command parsing', () => {
+  const cases = [
+    ['pi --model x', ['pi', '--model', 'x']],
+    ['  a   b ', ['a', 'b']],
+    ['sh -c "echo \\"hi\\" there" sh', ['sh', '-c', 'echo "hi" there', 'sh']],
+    ["a 'b  c' d", ['a', 'b  c', 'd']],
+    ['a b\\ c', ['a', 'b c']],
+    ["a '' \"\"", ['a', '', '']],
+    ["it\\'s\\ ok\"x y\"", ["it's okx y"]],
+    ['"C:\\\\dir" \'a\\b\'', ['C:\\dir', 'a\\b']],
+  ];
+  for (const [line, argv] of cases) it(`splits ${line}`, () => assert.deepEqual(agent.splitCommand(line), argv));
+  it('rejects an unclosed quote or a lone backslash', () => {
+    assert.throws(() => agent.splitCommand('a "b'), /unclosed/);
+    assert.throws(() => agent.splitCommand("a 'b"), /unclosed/);
+    assert.throws(() => agent.splitCommand('a\\'), /backslash/);
+  });
+  it('joinCommand round-trips, quoting what needs it', () => {
+    const argv = ['sh', '-c', 'echo "hi" there; $x', 'a b', '', "it's", 'back\\slash', 'plain/path:1=2'];
+    assert.deepEqual(agent.splitCommand(agent.joinCommand(argv)), argv);
+    assert.equal(agent.joinCommand(['pi', 'a b']), 'pi "a b"');
   });
 });
 

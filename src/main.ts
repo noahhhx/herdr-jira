@@ -5,8 +5,8 @@
 import { View, div } from "gpui-kit";
 import type { Color, Context, Element, FocusHandle, Point, Size } from "gpui-kit";
 import { Input, InputState, Textarea, TextareaState, h_flex, v_flex } from "gpui-base";
-import { exec, hc, knownAgents, nextCommand, notify, pickFolder, run, spaces, terminals } from "herdr";
-import { buildTask, launchArgs, newId, spaceIn, trackAgents } from "./agent";
+import { exec, hc, knownAgents, nextCommand, notify, panes, pickFolder, run, spaces, terminals } from "herdr";
+import { buildTask, joinCommand, launchArgs, newId, spaceFor, splitCommand, trackAgents } from "./agent";
 import type { TrackedAgent } from "./agent";
 import { DEFAULT_CONFIG, expand, loadConfig, loadCredentials, locateConfig, parseConfig, saveConfig } from "./config";
 import type { AgentConfig, Config } from "./config";
@@ -33,7 +33,6 @@ interface Draft {
   card: string[];
   detail: string[];
   filters: string[];
-  command: string[]; // the agent's command as read; the input replaces it only when edited, so arguments containing spaces survive a save
   context: string[];
   available: Board[]; // every board of the project, fetched on open, so boards outside the config can be picked
   boardsError: string | null; // why `available` couldn't be fetched
@@ -49,6 +48,9 @@ const LISTS: [FieldList, string, string][] = [
   ["context", "Agent context", "Fields of the issue put in the task sent to an agent, in this order. The dialog can untick them per task."],
 ];
 const CLICK_SLOP = 4; // px a press may move and still be a click
+
+// What is drawn over the board: one at a time, each with its own focus handle. (Settings replace the board itself.)
+type Overlay = (Detail & { kind: "detail" }) | (Send & { kind: "send" }) | { kind: "menu"; key: string; at: Point | null };
 
 type DetailView = { kind: "loading" } | { kind: "error"; message: string } | { kind: "ready"; card: Card };
 interface Detail {
@@ -140,7 +142,10 @@ export default class Jira extends View {
   private filter = new Map<string, Set<string>>(); // filter field id -> selected values; kept across board, sprint and reload
   private gen = 0; // bumped by every load; a result from an older one is dropped
   private drag: { key: string; from: number; over: number; grab: Point; size: Size; press: Point; at: Point | null } | null = null; // a card being dragged, the column under the pointer, the pointer in the root; `press` tells a click from a drag
-  private detail: Detail | null = null; // the issue shown over the board
+  private overlay: Overlay | null = null; // the issue, the send dialog or the card menu over the board; opening one replaces the other
+  private get detail() { return this.overlay?.kind === "detail" ? this.overlay : null; }
+  private get send() { return this.overlay?.kind === "send" ? this.overlay : null; }
+  private get menu() { return this.overlay?.kind === "menu" ? this.overlay : null; } // `at` stays null until the root, which the pointer is measured against, sees the press
   private detailGen = 0;
   private detailFocus!: FocusHandle; // so Esc reaches the overlay
   private commentInput!: TextareaState; // the overlay's retained text state: created in init, never in render
@@ -149,9 +154,7 @@ export default class Jira extends View {
   private commandInput!: InputState; // the settings panel's agent fields: retained, created in init
   private promptInput!: TextareaState;
   private agentFolderInput!: InputState;
-  private menu: { key: string; at: Point | null } | null = null; // the card menu; `at` stays null until the root, which the pointer is measured against, sees the press
   private menuFocus!: FocusHandle; // so Esc reaches the menu
-  private send: Send | null = null; // the dialog that starts an agent on an issue
   private sendGen = 0;
   private sendFocus!: FocusHandle;
   private folderInput!: InputState;
@@ -269,8 +272,7 @@ export default class Jira extends View {
   // Open the panel on the file in use. A bad config or credentials file doesn't block it:
   // that is when you need it, so the problem is shown and defaults fill the draft.
   private openSettings(cx: Context) {
-    this.detail = null;
-    this.send = null;
+    this.overlay = null;
     const g = ++this.settingsGen;
     cx.spawn(async (cx) => {
       const snapshot = await locateConfig();
@@ -284,12 +286,12 @@ export default class Jira extends View {
         error = messageOf(e);
       }
       this.credsInput.set_value(config.credentials);
-      this.commandInput.set_value(config.agent.command.join(" "));
+      this.commandInput.set_value(joinCommand(config.agent.command));
       this.promptInput.set_value(config.agent.prompt);
       this.agentFolderInput.set_value(config.agent.folder);
       this.refreshAgents(cx);
       for (const [list] of LISTS) this.fieldInput[list].set_value("");
-      this.settings = { boards: config.boards, card: config.card, detail: config.detail, filters: config.filters, command: config.agent.command, context: config.agent.context, available: [], boardsError: null, error, saving: false };
+      this.settings = { boards: config.boards, card: config.card, detail: config.detail, filters: config.filters, context: config.agent.context, available: [], boardsError: null, error, saving: false };
       cx.notify();
       try {
         const creds = await loadCredentials(config);
@@ -318,11 +320,10 @@ export default class Jira extends View {
     });
   }
 
-  // The agent config as edited: the command only changes when its text does.
+  // The agent config as edited; the command is parsed with quotes (a bad one fails the save, and says why).
   private agentDraft(d: Draft): AgentConfig {
-    const text = this.commandInput.value().trim();
     return {
-      command: text === d.command.join(" ") ? d.command : text.split(/\s+/).filter(Boolean),
+      command: splitCommand(this.commandInput.value()),
       prompt: this.promptInput.value().trim(),
       folder: this.agentFolderInput.value().trim(),
       context: d.context,
@@ -347,9 +348,8 @@ export default class Jira extends View {
     const client = this.client;
     const config = this.config;
     if (!client || !config || !this.ready()) return;
-    this.menu = null;
     const gen = ++this.detailGen;
-    this.detail = { key, gen, view: { kind: "loading" }, editing: null, pending: null, error: null };
+    this.overlay = { kind: "detail", key, gen, view: { kind: "loading" }, editing: null, pending: null, error: null };
     for (const input of [this.commentInput, this.descriptionInput, this.labelInput]) input.set_value("");
     this.detailFocus.focus();
     cx.notify();
@@ -365,14 +365,15 @@ export default class Jira extends View {
   }
 
   private closeDetail(cx: Context) {
-    this.detail = null;
+    if (this.detail) this.overlay = null;
     cx.notify();
   }
 
   // Change the open detail, unless a newer one has replaced the one `gen` belongs to.
   private patchDetail(cx: Context, gen: number, patch: Partial<Detail>) {
-    if (this.detail?.gen !== gen) return;
-    this.detail = { ...this.detail, ...patch };
+    const d = this.detail;
+    if (d?.gen !== gen) return;
+    this.overlay = { ...d, ...patch };
     cx.notify();
   }
 
@@ -395,7 +396,9 @@ export default class Jira extends View {
 
   private contextOrder(ids: Iterable<string>): string[] {
     const set = new Set(ids);
-    return [...KNOWN_FIELDS.filter((id) => set.has(id)), ...[...set].filter((id) => !KNOWN_FIELDS.includes(id))];
+    const configured = this.config!.agent.context.filter((id) => set.has(id));
+    const rest = [...KNOWN_FIELDS.filter((id) => set.has(id)), ...[...set].filter((id) => !KNOWN_FIELDS.includes(id))];
+    return [...new Set([...configured, ...rest])];
   }
 
   private refreshAgents(cx: Context) {
@@ -414,9 +417,7 @@ export default class Jira extends View {
     const config = this.config;
     if (!client || !config || !this.ready()) return;
     const gen = ++this.sendGen;
-    this.menu = null;
-    this.detail = null;
-    this.send = { key, gen, view: { kind: "loading" }, context: new Set(config.agent.context), command: config.agent.command, pending: false, error: null };
+    this.overlay = { kind: "send", key, gen, view: { kind: "loading" }, context: new Set(config.agent.context), command: config.agent.command, pending: false, error: null };
     this.folderInput.set_value(this.defaultFolder());
     this.extraInput.set_value("");
     this.sendFocus.focus();
@@ -434,13 +435,14 @@ export default class Jira extends View {
   }
 
   private closeSend(cx: Context) {
-    this.send = null;
+    if (this.send) this.overlay = null;
     cx.notify();
   }
 
   private patchSend(cx: Context, gen: number, patch: Partial<Send>) {
-    if (this.send?.gen !== gen) return;
-    this.send = { ...this.send, ...patch };
+    const d = this.send;
+    if (d?.gen !== gen) return;
+    this.overlay = { ...d, ...patch };
     cx.notify();
   }
 
@@ -495,10 +497,16 @@ export default class Jira extends View {
     const key = o.card.key;
     const tabId = newId("tb");
     const task = buildTask(o.card, this.site, o.context, this.config!.agent.prompt, o.extra);
-    const spaceId = spaceIn(spaces(), folder) ?? newId("sp");
+    const spaceId = spaceFor(spaces(), panes(), folder) ?? newId("sp");
     const r = await hc(launchArgs({ folder, spaceId, tabId, key, site: this.site, shell: this.shell, command: o.command, task }));
     if (r.code !== 0) throw new Error(r.stderr.trim() || `hc run exited with ${r.code}`);
-    const address = (JSON.parse(r.stdout) as { address?: string }).address;
+    // hc started it; output we can't read only costs the notification its link, and must not read as a failure that invites a second launch.
+    let address: string | undefined;
+    try {
+      address = (JSON.parse(r.stdout) as { address?: string }).address;
+    } catch {
+      // keep going
+    }
     localStorage.setItem(this.lastFolder(), folder);
     localStorage.setItem(this.recentFolders(), JSON.stringify([folder, ...this.recent().filter((f) => f !== folder)].slice(0, RECENT_FOLDERS)));
     // Herdr makes the tab once it has seen the terminal's labels; name it after the issue when it has.
@@ -732,6 +740,7 @@ export default class Jira extends View {
       .child(footer);
     return div().id("detail-backdrop").absolute().inset(0).flex().items_center().justify_center().bg("#00000099")
       .on_mouse_down("left", (_, cx) => { cx.stop_propagation(); this.closeDetail(cx); })
+      .on_mouse_down("right", (_, cx) => cx.stop_propagation())
       .on_mouse_up("left", (_, cx) => cx.stop_propagation())
       .child(panel);
   }
@@ -748,13 +757,17 @@ export default class Jira extends View {
       .child(div().text_size(11).font_semibold().text_color(tone).child(named ? `${a.program.toLowerCase()} · ${status}` : status));
   }
 
+  private closeMenu() {
+    if (this.menu) this.overlay = null;
+  }
+
   // The right-click menu of a card, drawn at the pointer over a layer that closes it when pressed.
   private cardMenu(key: string, at: Point, agent: TrackedAgent | undefined): Element {
     const t = theme();
     const item = (id: string, text: string, onClick: (cx: Context) => void) =>
       div().id(`menu-${id}`).px(10).py(5).rounded(4).cursor_pointer().text_color(t.foreground).hover((h) => h.bg(t.hover))
-        .on_click((_, cx) => { this.menu = null; cx.notify(); onClick(cx); }).child(text);
-    const close = (_: unknown, cx: Context) => { cx.stop_propagation(); this.menu = null; cx.notify(); };
+        .on_click((_, cx) => { this.closeMenu(); cx.notify(); onClick(cx); }).child(text);
+    const close = (_: unknown, cx: Context) => { cx.stop_propagation(); this.closeMenu(); cx.notify(); };
     return div().id("menu-backdrop").absolute().inset(0).on_mouse_down("left", close).on_mouse_down("right", close)
       .child(v_flex().id("menu").track_focus(this.menuFocus).absolute().left(at.x).top(at.y).w(170).p(4).rounded(8).bg(t.popover).border_1().border_color(t.border).shadow_lg()
         .on_key_down((e, cx) => { if (e.key === "escape") close(e, cx); })
@@ -820,6 +833,7 @@ export default class Jira extends View {
       .child(footer);
     return div().id("send-backdrop").absolute().inset(0).flex().items_center().justify_center().bg("#00000099")
       .on_mouse_down("left", (_, cx) => { cx.stop_propagation(); this.closeSend(cx); })
+      .on_mouse_down("right", (_, cx) => cx.stop_propagation())
       .on_mouse_up("left", (_, cx) => cx.stop_propagation())
       .child(panel);
   }
@@ -882,9 +896,14 @@ export default class Jira extends View {
   // Which agent starts, what is put before every task, and where it starts by default.
   private agentSection(d: Draft): Element {
     const t = theme();
-    const typed = this.commandInput.value().trim().split(/\s+/).filter(Boolean);
+    let typed: string[] = [];
+    try {
+      typed = splitCommand(this.commandInput.value());
+    } catch {
+      // half-typed quotes name no agent yet
+    }
     const installed = this.agents.filter((a) => a.installed);
-    const pick = (cx: Context, run: string[]) => { this.commandInput.set_value(run.join(" ")); cx.notify(); };
+    const pick = (cx: Context, run: string[]) => { this.commandInput.set_value(joinCommand(run)); cx.notify(); };
     const row = (title: string, ...body: Element[]) => v_flex().gap(6).child(div().text_size(12).text_color(t.muted).child(title)).children(body);
     return this.section("Agent", "The agent \"Send to agent\" starts, and the defaults of its task.",
       row("Installed agents", h_flex().gap(6).items_center().flex_wrap().children(installed.length
@@ -993,7 +1012,8 @@ export default class Jira extends View {
       })
       .on_mouse_up("left", (_, cx) => this.endDrag(cx))
       .on_mouse_down("right", (e, cx) => {
-        if (this.menu && e.local_position) this.menu = this.menu.at ? null : { ...this.menu, at: e.local_position };
+        const m = this.menu;
+        if (m && e.local_position) this.overlay = m.at ? null : { ...m, at: e.local_position };
         if (this.menu?.at) this.menuFocus.focus();
         cx.notify();
       })
@@ -1135,7 +1155,7 @@ export default class Jira extends View {
         this.drag = { key: card.key, from: column, over: column, grab: e.local_position, size: { width: e.bounds.width, height: e.bounds.height }, press: e.position, at: null };
         cx.notify();
       })
-      .on_mouse_down("right", () => { this.menu = { key: card.key, at: null }; })
+      .on_mouse_down("right", () => { this.overlay = { kind: "menu", key: card.key, at: null }; })
       .child(h_flex().items_center().gap(4)
         .when(!!agent, (e) => e.child(this.agentBadge(agent!, `agent-${card.key}`, false)))
         .child(div().flex_1()).child(arrow("‹", -1)).child(arrow("›", 1)));
