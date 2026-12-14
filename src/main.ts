@@ -25,8 +25,10 @@ interface Ready {
 }
 type State = { kind: "loading"; what: string } | { kind: "error"; message: string } | Ready;
 
-const LAST_BOARD = "jira.board";
-const LAST_SPRINT = "jira.sprint";
+// Remembered per site, so a fake or second site doesn't inherit another's board ids.
+let site = "";
+const LAST_BOARD = () => `jira.board@${site}`;
+const LAST_SPRINT = () => `jira.sprint@${site}`;
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const remembered = (key: string): number | null => {
   const n = Number(localStorage.getItem(key));
@@ -82,9 +84,10 @@ export default class Jira extends View {
     this.run("Loading boards…", async (gen) => {
       this.config = await loadConfig();
       const creds = await loadCredentials(this.config);
+      site = creds.site;
       this.client = new JiraClient(creds);
       const boards = await this.loadBoards(this.config, creds.project);
-      const wanted = remembered(LAST_BOARD);
+      const wanted = remembered(LAST_BOARD());
       const board = boards.find((b) => b.id === wanted) ?? boards[0];
       if (!board) throw new Error("no boards found for this project");
       return this.loadBoard(boards, board, gen);
@@ -101,10 +104,10 @@ export default class Jira extends View {
     const client = this.client!;
     const { columns } = await client.boardConfiguration(board.id);
     const sprints = board.type === "scrum" ? await client.sprints(board.id) : [];
-    const wanted = remembered(LAST_SPRINT);
+    const wanted = remembered(LAST_SPRINT());
     const sprint = sprints.find((s) => s.id === wanted) ?? sprints.find((s) => s.state === "active") ?? sprints[0] ?? null;
     if (gen !== this.gen) return null;
-    localStorage.setItem(LAST_BOARD, String(board.id));
+    localStorage.setItem(LAST_BOARD(), String(board.id));
     const cards = board.type === "scrum" && !sprint ? [] : await client.issues(board, sprint, jiraFields(this.config!.card));
     return { kind: "ready", boards, board, columns, sprints, sprint, cards, notice: null };
   }
@@ -118,7 +121,7 @@ export default class Jira extends View {
   private selectSprint(sprint: Sprint) {
     const s = this.ready();
     if (!s || s.sprint?.id === sprint.id) return;
-    localStorage.setItem(LAST_SPRINT, String(sprint.id));
+    localStorage.setItem(LAST_SPRINT(), String(sprint.id));
     this.run("Loading sprint…", async () => ({ ...s, sprint, cards: await this.client!.issues(s.board, sprint, jiraFields(this.config!.card)), notice: null }));
   }
 
@@ -183,7 +186,7 @@ export default class Jira extends View {
     }
     if (s.notice) root.child(div().text_color(t.blocked).child(s.notice));
     return root.child(
-      h_flex().flex_1().min_h_0().gap(8).children(s.columns.map((col, i) => this.column(s, col, i))),
+      h_flex().flex_1().min_h_0().gap(8).items_stretch().children(s.columns.map((col, i) => this.column(s, col, i))),
     );
   }
 
@@ -196,7 +199,7 @@ export default class Jira extends View {
   private column(s: Ready, col: Column, index: number): Element {
     const t = theme();
     const cards = s.cards.filter((c) => col.statusIds.includes(c.statusId));
-    return v_flex().id(`col-${index}`).flex_1().min_w_0().min_h_0().gap(6).p(6).rounded(8).bg(t.canvas)
+    return v_flex().id(`col-${index}`).flex_1().h_full().min_w_0().min_h_0().gap(6).p(6).rounded(8).bg(t.canvas)
       .child(div().text_color(t.muted).font_semibold().child(`${col.name} · ${cards.length}`))
       .child(v_flex().id(`col-${index}-cards`).flex_1().min_h_0().gap(6).overflow_y_scroll().children(cards.map((c) => this.card(s, c, index))));
   }

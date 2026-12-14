@@ -2,7 +2,33 @@
 
 A [herdr](https://github.com/topics/herdr) plugin for working with Jira so you can skip Jira's web UI.
 
-> Early days: nothing usable yet.
+A bare board view: pick a board, pick a sprint, see its issues in the board's
+columns, and move an issue to the neighbouring column with `‹` / `›`. `↻`
+reloads. The last board and sprint are remembered.
+
+## Configure
+
+Credentials live in `~/.config/herdr-jira/credentials.json` (`scripts/creds-init`
+writes an example; format under Testing). Optional
+`~/.config/herdr-jira/config.json`, with these defaults:
+
+```json
+{
+  "credentials": "~/.config/herdr-jira/credentials.json",
+  "boards": [],
+  "card": ["key", "summary", "assignee", "priority"]
+}
+```
+
+- `boards`: board ids to offer; empty means every board of the credentials' `project`.
+- `card`: the fields shown on each card, in order. Known ids: `key`, `summary`,
+  `status`, `assignee`, `priority`, `issuetype`, `labels`. Any other id, such as
+  `customfield_10016`, is requested from Jira and shown generically.
+
+An invalid config shows the problem in the mod instead of the board.
+
+Commands (`herdr-app do ...`, or bind them in `keys.json`): `jira.reload`,
+`jira.move:KEY:next` and `jira.move:KEY:prev`.
 
 ## Develop
 
@@ -12,7 +38,12 @@ The mod is TypeScript, bundled with esbuild into the JavaScript Herdr runs.
 devenv shell                # or: direnv allow
 scripts/dev-load            # bundle, type-check, hot-load into the running Herdr
 scripts/dev-load --show     # also open a "jira dev" tab and screenshot it
+scripts/dev-load --fake     # point the mod at the fake Jira (npm run fake) instead of your config
 ```
+
+`--fake` installs a `dev.json` (and a fake credentials file) next to the
+mod's `main.js`; the mod reads it before `config.json`. A plain `dev-load`
+removes it.
 
 Type declarations for Herdr's runtime land in `dist/gpui-kit.d.ts` on the
 first `scripts/dev-load`; editors pick them up through `tsconfig.json`.
@@ -25,14 +56,15 @@ Agents follow `.agents/skills/herdr-jira-verify/SKILL.md`.
 npm test                    # contract test against the local fake Jira
 JIRA_LIVE=1 npm test        # read-only subset against a real site
 npm run fake                # run the fake on 127.0.0.1:8737 (fake@example.com / fake-token)
-scripts/spec-pull           # refresh test/jira-openapi.json from Atlassian
+scripts/spec-pull           # refresh test/jira-openapi.json and test/jira-agile-openapi.json from Atlassian
 scripts/creds-init          # create an example credentials file
 ```
 
 `test/fake-jira.mjs` is a stateful fake of the Jira Cloud REST v3 operations
-the mod uses, seeded from `test/fixtures/seed.json`. It validates every
-response against `test/jira-openapi.json` (the used operations, pruned from
-Atlassian's published spec) and answers 500 with the violation if one fails.
+the mod uses (including the Jira Software agile board, sprint and issue
+endpoints), seeded from `test/fixtures/seed.json`. It validates every
+response against `test/jira-openapi.json` and `test/jira-agile-openapi.json`
+(the used operations, pruned from Atlassian's published specs) and answers 500 with the violation if one fails.
 `POST /__fake/reset` restores the seed. `POST /__fake/fault` with
 `{"status": 429, "count": 2, "path": "/rest/api/3/search"}` fails the next
 matching requests.

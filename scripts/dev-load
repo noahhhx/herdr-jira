@@ -4,9 +4,20 @@
 #   scripts/dev-load          bundle, type-check, install, fail on any mod error
 #   scripts/dev-load --show   also show it in a "jira dev" tab (reused if open)
 #                             and save a screenshot; prints the PNG path
+#   scripts/dev-load --fake   point the mod at the fake Jira (npm run fake, port 8737)
+#                             instead of your real config; a plain run undoes it
 #
 # Safe to rerun: installs replace files in place and the app reloads the mod.
 set -euo pipefail
+
+show=0 fake=0
+for arg in "$@"; do
+  case $arg in
+    --show) show=1 ;;
+    --fake) fake=1 ;;
+    *) echo "usage: scripts/dev-load [--fake] [--show]" >&2; exit 2 ;;
+  esac
+done
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
 cd "$repo"
@@ -24,6 +35,18 @@ herdr-app check dist
 npm run --silent typecheck
 
 mkdir -p "$dest"
+
+# The mod reads dev.json next to main.js before the user's own config.json.
+# Written before main.js so the reloaded mod already sees it.
+if ((fake)); then
+  jq -n '{site: "http://127.0.0.1:8737", email: "fake@example.com", token: "fake-token", project: "DEMO"}' >"$dest/dev-credentials.json"
+  chmod 600 "$dest/dev-credentials.json"
+  jq -n --arg c "$dest/dev-credentials.json" '{credentials: $c}' >"$dest/dev.json"
+  echo "fake: mod reads dev.json -> 127.0.0.1:8737 (run: npm run fake)"
+else
+  rm -f "$dest/dev.json" "$dest/dev-credentials.json"
+fi
+
 cp dist/mod.json dist/main.js "$dest/"
 
 herdr-app check "$dest"
@@ -34,7 +57,7 @@ if [[ $errors != "[]" ]]; then
 fi
 echo "installed: $dest"
 
-[[ ${1:-} == --show ]] || exit 0
+((show)) || exit 0
 
 tab=$(herdr-app ls | jq -r --arg n "$tab_name" \
   'first(.spaces[] | select(.machine == null) | .tabs[] | select(.name == $n) | .id) // empty')
@@ -46,5 +69,5 @@ else
   echo "tab: $tab (new)"
 fi
 # Let the view settle (async work, reload) before the shot.
-sleep 1
+sleep 3
 herdr-app shot "$repo/dist/jira-shot.png"
