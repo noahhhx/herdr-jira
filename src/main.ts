@@ -5,8 +5,9 @@
 import { View, div } from "gpui-kit";
 import type { Color, Context, Element, FocusHandle, Point, Size } from "gpui-kit";
 import { Input, InputState, Textarea, TextareaState, h_flex, v_flex } from "gpui-base";
-import { exec, hc, knownAgents, nextCommand, notify, pickFolder, run, spaces } from "herdr";
-import { buildTask, launchArgs, newId, spaceIn } from "./agent";
+import { exec, hc, knownAgents, nextCommand, notify, pickFolder, run, spaces, terminals } from "herdr";
+import { buildTask, launchArgs, newId, spaceIn, trackAgents } from "./agent";
+import type { TrackedAgent } from "./agent";
 import { DEFAULT_CONFIG, expand, loadConfig, loadCredentials, locateConfig, parseConfig, saveConfig } from "./config";
 import type { AgentConfig, Config } from "./config";
 import { KNOWN_FIELDS, commentsOf, descriptionOf, filterValues, jiraFields, label, renderField, textToAdf } from "./fields";
@@ -106,6 +107,12 @@ const avatar = (name: string, size: number) => {
     .bg(tint(hue, 0.28)).text_color(t.foreground).child(initials(name));
 };
 
+const statusColor = (status: TrackedAgent["status"]): Color => {
+  const t = theme();
+  return status === null ? t.unknown : t[status];
+};
+const focusAgent = (a: TrackedAgent) => run("agent.focus", { terminal: a.address });
+
 const labelsOf = (card: Card): string[] => (Array.isArray(card.fields.labels) ? card.fields.labels.filter((l): l is string => typeof l === "string") : []);
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const chip = (id: string, label: string | Element, active: boolean, onClick: (cx: Context) => void) => {
@@ -137,6 +144,8 @@ export default class Jira extends View {
   private commentInput!: TextareaState; // the overlay's retained text state: created in init, never in render
   private descriptionInput!: TextareaState;
   private labelInput!: InputState;
+  private menu: { key: string; at: Point | null } | null = null; // the card menu; `at` stays null until the root, which the pointer is measured against, sees the press
+  private menuFocus!: FocusHandle; // so Esc reaches the menu
   private send: Send | null = null; // the dialog that starts an agent on an issue
   private sendGen = 0;
   private sendFocus!: FocusHandle;
@@ -154,6 +163,7 @@ export default class Jira extends View {
   init(_props: unknown, cx: Context) {
     this.detailFocus = cx.focus_handle();
     this.sendFocus = cx.focus_handle();
+    this.menuFocus = cx.focus_handle();
     this.folderInput = InputState.new({ placeholder: "/path/to/project" });
     this.extraInput = TextareaState.new({ placeholder: "Anything the agent should know or do beyond the issue…", rows: 3 });
     this.commentInput = TextareaState.new({ placeholder: "Add a comment…", rows: 3 });
@@ -312,6 +322,7 @@ export default class Jira extends View {
     const client = this.client;
     const config = this.config;
     if (!client || !config || !this.ready()) return;
+    this.menu = null;
     const gen = ++this.detailGen;
     this.detail = { key, gen, view: { kind: "loading" }, editing: null, pending: null, error: null };
     for (const input of [this.commentInput, this.descriptionInput, this.labelInput]) input.set_value("");
@@ -378,6 +389,7 @@ export default class Jira extends View {
     const config = this.config;
     if (!client || !config || !this.ready()) return;
     const gen = ++this.sendGen;
+    this.menu = null;
     this.detail = null;
     this.send = { key, gen, view: { kind: "loading" }, context: new Set(config.agent.context), command: config.agent.command, pending: false, error: null };
     this.folderInput.set_value(this.defaultFolder());
@@ -650,7 +662,7 @@ export default class Jira extends View {
   // A dimmed layer over the board with a centered panel: header (type, key, status, summary),
   // the configured fields, and a footer with the timestamps.
   // Herdr's window.open_dialog needs a ShellRoot window, so this is drawn in the pane instead.
-  private detailOverlay(d: Detail): Element {
+  private detailOverlay(d: Detail, tracked: Map<string, TrackedAgent>): Element {
     const t = theme();
     const v = d.view;
     const card = v.kind === "ready" ? v.card : this.ready()?.cards.find((c) => c.key === d.key);
@@ -662,6 +674,7 @@ export default class Jira extends View {
     const open = h_flex().id("detail-open").gap(6).items_center().px(10).py(5).rounded(6).flex_none().cursor_pointer()
       .border_1().border_color(t.border).text_size(12).font_medium().text_color(t.foreground).hover((h) => h.bg(t.hover))
       .on_click((_, cx) => cx.open_url(`${this.site}/browse/${d.key}`)).child("Open in Jira").child(div().text_color(t.muted).child("↗"));
+    const agent = tracked.get(d.key);
     const sendButton = this.actionButton("detail-send", "Send to agent", false, false, (cx) => this.openSend(cx, d.key));
     const close = div().id("detail-close").size(28).flex_none().rounded(6).flex().items_center().justify_center().cursor_pointer()
       .text_color(t.muted).hover((h) => h.bg(t.hover).text_color(t.foreground)).on_click((_, cx) => this.closeDetail(cx)).child("✕");
@@ -672,6 +685,7 @@ export default class Jira extends View {
         .when(!!status, (e) => e.child(h_flex().gap(6).items_center().px(8).py(2).rounded_full().bg(tint(tone, 0.14))
           .child(div().size(6).rounded_full().bg(tone)).child(div().text_size(11).font_semibold().text_color(tone).child(status))))
         .child(div().flex_1())
+        .when(!!agent, (e) => e.child(this.agentBadge(agent!, "detail-agent", true)))
         .child(sendButton)
         .child(open)
         .child(close))
@@ -695,6 +709,36 @@ export default class Jira extends View {
       .on_mouse_down("left", (_, cx) => { cx.stop_propagation(); this.closeDetail(cx); })
       .on_mouse_up("left", (_, cx) => cx.stop_propagation())
       .child(panel);
+  }
+
+  // A tracked agent's state as a pill that focuses its terminal; `named` puts the program in front of the status.
+  private agentBadge(a: TrackedAgent, id: string, named: boolean): Element {
+    const tone = statusColor(a.status);
+    const status = a.status ?? "started";
+    return h_flex().id(id).gap(6).items_center().px(8).py(2).rounded_full().flex_none().cursor_pointer().bg(tint(tone, 0.14))
+      .hover((h) => h.bg(tint(tone, 0.28)))
+      .on_mouse_down("left", (_, cx) => cx.stop_propagation())
+      .on_click(() => focusAgent(a))
+      .child(div().size(6).rounded_full().bg(tone))
+      .child(div().text_size(11).font_semibold().text_color(tone).child(named ? `${a.program.toLowerCase()} · ${status}` : status));
+  }
+
+  // The right-click menu of a card, drawn at the pointer over a layer that closes it when pressed.
+  private cardMenu(key: string, at: Point, agent: TrackedAgent | undefined): Element {
+    const t = theme();
+    const item = (id: string, text: string, onClick: (cx: Context) => void) =>
+      div().id(`menu-${id}`).px(10).py(5).rounded(4).cursor_pointer().text_color(t.foreground).hover((h) => h.bg(t.hover))
+        .on_click((_, cx) => { this.menu = null; cx.notify(); onClick(cx); }).child(text);
+    const close = (_: unknown, cx: Context) => { cx.stop_propagation(); this.menu = null; cx.notify(); };
+    return div().id("menu-backdrop").absolute().inset(0).on_mouse_down("left", close).on_mouse_down("right", close)
+      .child(v_flex().id("menu").track_focus(this.menuFocus).absolute().left(at.x).top(at.y).w(170).p(4).rounded(8).bg(t.popover).border_1().border_color(t.border).shadow_lg()
+        .on_key_down((e, cx) => { if (e.key === "escape") close(e, cx); })
+        .on_mouse_down("left", (_, cx) => cx.stop_propagation())
+        .on_mouse_down("right", (_, cx) => cx.stop_propagation())
+        .child(item("open", "Open details", (cx) => this.openDetail(cx, key)))
+        .child(item("send", "Send to agent…", (cx) => this.openSend(cx, key)))
+        .when(!!agent, (e) => e.child(item("show", "Show agent", () => focusAgent(agent!))))
+        .child(item("jira", "Open in Jira", (cx) => cx.open_url(`${this.site}/browse/${key}`))));
   }
 
   // The dialog that starts an agent on an issue: which agent, where, what the issue contributes, and extra instructions.
@@ -907,9 +951,15 @@ export default class Jira extends View {
         cx.notify();
       })
       .on_mouse_up("left", (_, cx) => this.endDrag(cx))
+      .on_mouse_down("right", (e, cx) => {
+        if (this.menu && e.local_position) this.menu = this.menu.at ? null : { ...this.menu, at: e.local_position };
+        if (this.menu?.at) this.menuFocus.focus();
+        cx.notify();
+      })
       .on_hover((hovered, cx) => { if (!hovered) this.endDrag(cx); });
     if (this.settings) return this.settingsPanel(this.settings);
     const s = this.state;
+    const tracked = trackAgents(terminals(), this.site);
     if (s.kind === "loading") return root.child(div().text_color(t.muted).child(s.what));
     if (s.kind === "error") {
       return root
@@ -936,14 +986,15 @@ export default class Jira extends View {
     if (filters) root.child(filters);
     if (s.notice) root.child(div().text_color(t.blocked).child(s.notice));
     root.child(
-      h_flex().flex_1().min_h_0().gap(8).items_stretch().children(s.columns.map((col, i) => this.column(s, col, i))),
+      h_flex().flex_1().min_h_0().gap(8).items_stretch().children(s.columns.map((col, i) => this.column(s, col, i, tracked))),
     );
     const d = this.drag;
     const lifted = d?.at && s.cards.find((c) => c.key === d.key);
     if (d?.at && lifted) {
       root.child(this.cardBody(lifted).absolute().left(d.at.x - d.grab.x).top(d.at.y - d.grab.y).w(d.size.width).shadow_lg().border_color(t.selected));
     }
-    if (this.detail) root.child(this.detailOverlay(this.detail));
+    if (this.detail) root.child(this.detailOverlay(this.detail, tracked));
+    if (this.menu?.at) root.child(this.cardMenu(this.menu.key, this.menu.at, tracked.get(this.menu.key)));
     if (this.send) root.child(this.sendOverlay(this.send));
     return root;
   }
@@ -995,7 +1046,7 @@ export default class Jira extends View {
       .hover((h) => h.bg(t.hover)).on_click((_, cx) => onClick(cx)).child(label);
   }
 
-  private column(s: Ready, col: Column, index: number): Element {
+  private column(s: Ready, col: Column, index: number, tracked: Map<string, TrackedAgent>): Element {
     const t = theme();
     const all = s.cards.filter((c) => col.statusIds.includes(c.statusId));
     const cards = this.visible(all);
@@ -1016,7 +1067,7 @@ export default class Jira extends View {
         else if (d.from !== index) this.move(cx, d.key, index);
       })
       .child(div().text_color(t.muted).font_semibold().child(`${col.name} · ${cards.length === all.length ? cards.length : `${cards.length} / ${all.length}`}`))
-      .child(v_flex().id(`col-${index}-cards`).flex_1().min_h_0().gap(6).overflow_y_scroll().children(cards.map((c) => this.card(s, c, index))));
+      .child(v_flex().id(`col-${index}-cards`).flex_1().min_h_0().gap(6).overflow_y_scroll().children(cards.map((c) => this.card(s, c, index, tracked.get(c.key)))));
   }
 
   private cardBody(card: Card) {
@@ -1026,7 +1077,7 @@ export default class Jira extends View {
       .children(lines.map((l) => div().text_color(l.id === "summary" ? t.foreground : t.muted).child(l.text)));
   }
 
-  private card(s: Ready, card: Card, column: number): Element {
+  private card(s: Ready, card: Card, column: number, agent: TrackedAgent | undefined): Element {
     const t = theme();
     const arrow = (dir: "‹" | "›", step: 1 | -1) => {
       const enabled = column + step >= 0 && column + step < s.columns.length;
@@ -1043,6 +1094,9 @@ export default class Jira extends View {
         this.drag = { key: card.key, from: column, over: column, grab: e.local_position, size: { width: e.bounds.width, height: e.bounds.height }, press: e.position, at: null };
         cx.notify();
       })
-      .child(h_flex().justify_end().gap(4).child(arrow("‹", -1)).child(arrow("›", 1)));
+      .on_mouse_down("right", () => { this.menu = { key: card.key, at: null }; })
+      .child(h_flex().items_center().gap(4)
+        .when(!!agent, (e) => e.child(this.agentBadge(agent!, `agent-${card.key}`, false)))
+        .child(div().flex_1()).child(arrow("‹", -1)).child(arrow("›", 1)));
   }
 }
