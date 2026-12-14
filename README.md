@@ -71,6 +71,11 @@ The terminal is labeled `herdr-jira.issue=KEY`, so while it is live the board sh
 (`working`, `blocked`, `done`, `idle`) as a badge on the card and in the overlay; clicking the badge focuses the agent.
 The last folder used per site is remembered.
 
+The agent command (Settings, or `agent.command` in the config) is split like a shell would: whitespace separates
+arguments, single or double quotes keep spaces together (`pi --model "my model"`), and a backslash escapes the
+next character. The issue is passed as the command's final argument, so the command must accept its first
+message that way (pi, claude, codex and gemini do).
+
 Commands (`herdr-app do ...`, or bind them in `keys.json`): `jira.reload`,
 `jira.settings`, `jira.open:KEY` (the issue overlay), `jira.send:KEY` (the send dialog),
 `jira.send:KEY:now` (start the agent at once with the configured command, the remembered or configured folder,
