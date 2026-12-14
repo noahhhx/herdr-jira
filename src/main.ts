@@ -5,8 +5,9 @@
 import { View, div } from "gpui-kit";
 import type { Color, Context, Element, FocusHandle, Point, Size } from "gpui-kit";
 import { Input, InputState, Textarea, TextareaState, h_flex, v_flex } from "gpui-base";
-import { nextCommand } from "herdr";
-import { DEFAULT_CONFIG, loadConfig, loadCredentials, locateConfig, parseConfig, saveConfig } from "./config";
+import { exec, hc, knownAgents, nextCommand, notify, pickFolder, run, spaces } from "herdr";
+import { buildTask, launchArgs, newId, spaceIn } from "./agent";
+import { DEFAULT_CONFIG, expand, loadConfig, loadCredentials, locateConfig, parseConfig, saveConfig } from "./config";
 import type { AgentConfig, Config } from "./config";
 import { KNOWN_FIELDS, commentsOf, descriptionOf, filterValues, jiraFields, label, renderField, textToAdf } from "./fields";
 import { JiraClient } from "./jira";
@@ -62,6 +63,21 @@ type Mutation =
   | { kind: "description"; text: string }
   | { kind: "addLabel"; label: string }
   | { kind: "removeLabel"; label: string };
+
+// The "Send to agent" dialog: the issue fetched with every field a context chip can carry, and the choices made so far.
+interface Send {
+  key: string;
+  gen: number; // bumped by every open; a result for an older one is dropped
+  view: DetailView;
+  context: Set<string>; // field ids whose values go into the task
+  command: string[]; // the agent's argv
+  pending: boolean; // the agent is being started
+  error: string | null;
+}
+type KnownAgent = Awaited<ReturnType<typeof knownAgents>>[number];
+const sameArgv = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+const CONTEXT_FIELDS = KNOWN_FIELDS.filter((id) => id !== "key" && id !== "summary");
+const RECENT_FOLDERS = 5;
 
 // Where the detail overlay puts a configured field: the header, the footer, or (anything else) the body.
 const HEADER_FIELDS = new Set(["key", "summary", "issuetype", "status"]);
@@ -121,13 +137,25 @@ export default class Jira extends View {
   private commentInput!: TextareaState; // the overlay's retained text state: created in init, never in render
   private descriptionInput!: TextareaState;
   private labelInput!: InputState;
+  private send: Send | null = null; // the dialog that starts an agent on an issue
+  private sendGen = 0;
+  private sendFocus!: FocusHandle;
+  private folderInput!: InputState;
+  private extraInput!: TextareaState;
+  private agents: KnownAgent[] = []; // the programs Herdr can start as agents; refreshed when the dialog opens
+  private shell: string | null = null; // the user's login shell, which runs the agent
   private site = ""; // remembered board/sprint are per site, so the fake doesn't inherit real board ids
 
   private lastBoard = () => `jira.board@${this.site}`;
   private lastSprint = () => `jira.sprint@${this.site}`;
+  private lastFolder = () => `jira.agentFolder@${this.site}`;
+  private recentFolders = () => `jira.agentFolders@${this.site}`;
 
   init(_props: unknown, cx: Context) {
     this.detailFocus = cx.focus_handle();
+    this.sendFocus = cx.focus_handle();
+    this.folderInput = InputState.new({ placeholder: "/path/to/project" });
+    this.extraInput = TextareaState.new({ placeholder: "Anything the agent should know or do beyond the issue…", rows: 3 });
     this.commentInput = TextareaState.new({ placeholder: "Add a comment…", rows: 3 });
     this.descriptionInput = TextareaState.new({ placeholder: "Describe the issue…", rows: 8 });
     this.labelInput = InputState.new({ placeholder: "add label" });
@@ -137,7 +165,7 @@ export default class Jira extends View {
     this.reload(cx);
     cx.spawn(async (cx) => {
       for (;;) {
-        // "reload", "settings", "open KEY", "move KEY next|prev", "filter FIELD VALUE" (toggle), "filter" (clear)
+        // "reload", "settings", "open KEY", "send KEY" (dialog), "send KEY now", "move KEY next|prev", "filter FIELD VALUE" (toggle), "filter" (clear)
         const raw = await nextCommand();
         const [cmd, key, dir] = raw.split(/[\s:]+/);
         const toggle = /^filter[\s:]+([^\s:]+)[\s:]+(.+)$/.exec(raw);
@@ -146,6 +174,7 @@ export default class Jira extends View {
         else if (cmd === "filter") this.filter = new Map();
         else if (cmd === "settings") this.openSettings(cx);
         else if (cmd === "open" && key) this.openDetail(cx, key);
+        else if (cmd === "send" && key) (dir === "now" ? this.sendNow(cx, key) : this.openSend(cx, key));
         else if (cmd === "move" && key && (dir === "next" || dir === "prev")) this.moveBy(cx, key, dir === "next" ? 1 : -1);
         cx.notify();
       }
@@ -221,6 +250,7 @@ export default class Jira extends View {
   // that is when you need it, so the problem is shown and defaults fill the draft.
   private openSettings(cx: Context) {
     this.detail = null;
+    this.send = null;
     const g = ++this.settingsGen;
     cx.spawn(async (cx) => {
       const snapshot = await locateConfig();
@@ -310,7 +340,138 @@ export default class Jira extends View {
     cx.notify();
   }
 
-  private send(key: string, m: Mutation): Promise<void> {
+  private recent(): string[] {
+    try {
+      const list: unknown = JSON.parse(localStorage.getItem(this.recentFolders()) ?? "[]");
+      return Array.isArray(list) ? list.filter((f): f is string => typeof f === "string").slice(0, RECENT_FOLDERS) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  // The folder an agent starts in unless told otherwise: the last one used for this site, else the configured one.
+  private defaultFolder(): string {
+    return localStorage.getItem(this.lastFolder()) || expand(this.config!.agent.folder);
+  }
+
+  // The fields a task may carry: every known one (so each chip has its value), plus what the config names.
+  private agentFields = (): string[] => jiraFields([...KNOWN_FIELDS, ...this.config!.agent.context]);
+
+  private contextOrder(ids: Iterable<string>): string[] {
+    const set = new Set(ids);
+    return [...KNOWN_FIELDS.filter((id) => set.has(id)), ...[...set].filter((id) => !KNOWN_FIELDS.includes(id))];
+  }
+
+  private refreshAgents(cx: Context) {
+    cx.spawn(async (cx) => {
+      try {
+        this.agents = await knownAgents();
+      } catch {
+        // keep the last list; the config's own command is always offered
+      }
+      cx.notify();
+    });
+  }
+
+  private openSend(cx: Context, key: string) {
+    const client = this.client;
+    const config = this.config;
+    if (!client || !config || !this.ready()) return;
+    const gen = ++this.sendGen;
+    this.detail = null;
+    this.send = { key, gen, view: { kind: "loading" }, context: new Set(config.agent.context), command: config.agent.command, pending: false, error: null };
+    this.folderInput.set_value(this.defaultFolder());
+    this.extraInput.set_value("");
+    this.sendFocus.focus();
+    this.refreshAgents(cx);
+    cx.notify();
+    cx.spawn(async (cx) => {
+      let view: DetailView;
+      try {
+        view = { kind: "ready", card: await client.issue(key, this.agentFields()) };
+      } catch (e) {
+        view = { kind: "error", message: messageOf(e) };
+      }
+      this.patchSend(cx, gen, { view });
+    });
+  }
+
+  private closeSend(cx: Context) {
+    this.send = null;
+    cx.notify();
+  }
+
+  private patchSend(cx: Context, gen: number, patch: Partial<Send>) {
+    if (this.send?.gen !== gen) return;
+    this.send = { ...this.send, ...patch };
+    cx.notify();
+  }
+
+  private browseFolder(cx: Context) {
+    cx.spawn(async (cx) => {
+      try {
+        const folder = await pickFolder({ prompt: "Choose" });
+        if (folder) this.folderInput.set_value(folder);
+      } catch (e) {
+        if (this.send) this.patchSend(cx, this.send.gen, { error: messageOf(e) });
+      }
+      cx.notify();
+    });
+  }
+
+  private submitSend(cx: Context) {
+    const d = this.send;
+    if (!d || d.view.kind !== "ready" || d.pending) return;
+    const card = d.view.card;
+    this.patchSend(cx, d.gen, { pending: true, error: null });
+    cx.spawn(async (cx) => {
+      try {
+        await this.startAgent(cx, { card, command: d.command, folder: this.folderInput.value(), context: this.contextOrder(d.context), extra: this.extraInput.value() });
+        if (this.send?.gen === d.gen) this.closeSend(cx);
+      } catch (e) {
+        this.patchSend(cx, d.gen, { pending: false, error: messageOf(e) });
+      }
+    });
+  }
+
+  // `jira.send:KEY:now`: start the agent with the configured defaults, no dialog.
+  private sendNow(cx: Context, key: string) {
+    const client = this.client;
+    const config = this.config;
+    if (!client || !config) return;
+    cx.spawn(async (cx) => {
+      try {
+        const card = await client.issue(key, this.agentFields());
+        await this.startAgent(cx, { card, command: config.agent.command, folder: this.defaultFolder(), context: config.agent.context, extra: "" });
+      } catch (e) {
+        notify({ title: `Couldn't send ${key} to an agent`, body: messageOf(e), level: "error" });
+      }
+    });
+  }
+
+  // Start the agent in a new tab, in the space of that folder (a new space if none has it), and say where it is.
+  private async startAgent(cx: Context, o: { card: Card; command: string[]; folder: string; context: string[]; extra: string }): Promise<void> {
+    const folder = expand(o.folder.trim()).replace(/(.)\/+$/, "$1");
+    if (!folder.startsWith("/")) throw new Error(`The folder must be an absolute path (got "${folder}").`);
+    if ((await exec("test", ["-d", folder])).code !== 0) throw new Error(`The folder doesn't exist: ${folder}`);
+    this.shell ??= (await exec("sh", ["-c", 'printf %s "$SHELL"'])).stdout.trim() || "/bin/sh";
+    const key = o.card.key;
+    const tabId = newId("tb");
+    const task = buildTask(o.card, this.site, o.context, this.config!.agent.prompt, o.extra);
+    const spaceId = spaceIn(spaces(), folder) ?? newId("sp");
+    const r = await hc(launchArgs({ folder, spaceId, tabId, key, site: this.site, shell: this.shell, command: o.command, task }));
+    if (r.code !== 0) throw new Error(r.stderr.trim() || `hc run exited with ${r.code}`);
+    const address = (JSON.parse(r.stdout) as { address?: string }).address;
+    localStorage.setItem(this.lastFolder(), folder);
+    localStorage.setItem(this.recentFolders(), JSON.stringify([folder, ...this.recent().filter((f) => f !== folder)].slice(0, RECENT_FOLDERS)));
+    // Herdr makes the tab once it has seen the terminal's labels; name it after the issue when it has.
+    for (let i = 0; i < 15 && !spaces().some((s) => s.tabs.some((t) => t.id === tabId)); i++) await cx.sleep(200);
+    if (spaces().some((s) => s.tabs.some((t) => t.id === tabId))) run("tab.rename", { id: tabId, name: key });
+    const agent = this.agents.find((a) => sameArgv(a.run, o.command))?.name ?? o.command[0]!;
+    notify({ title: `${key} sent to ${agent}`, body: folder, level: "success", ...(address ? { action: { name: "agent.focus", args: { terminal: address } } } : {}) });
+  }
+
+  private write(key: string, m: Mutation): Promise<void> {
     const client = this.client!;
     switch (m.kind) {
       case "comment": return client.addComment(key, textToAdf(m.text)!);
@@ -331,7 +492,7 @@ export default class Jira extends View {
     this.patchDetail(cx, gen, { pending: m.kind, error: null });
     cx.spawn(async (cx) => {
       try {
-        await this.send(key, m);
+        await this.write(key, m);
         const s = this.ready();
         const [card, cards] = await Promise.all([
           client.issue(key, jiraFields(config.detail)),
@@ -501,6 +662,7 @@ export default class Jira extends View {
     const open = h_flex().id("detail-open").gap(6).items_center().px(10).py(5).rounded(6).flex_none().cursor_pointer()
       .border_1().border_color(t.border).text_size(12).font_medium().text_color(t.foreground).hover((h) => h.bg(t.hover))
       .on_click((_, cx) => cx.open_url(`${this.site}/browse/${d.key}`)).child("Open in Jira").child(div().text_color(t.muted).child("↗"));
+    const sendButton = this.actionButton("detail-send", "Send to agent", false, false, (cx) => this.openSend(cx, d.key));
     const close = div().id("detail-close").size(28).flex_none().rounded(6).flex().items_center().justify_center().cursor_pointer()
       .text_color(t.muted).hover((h) => h.bg(t.hover).text_color(t.foreground)).on_click((_, cx) => this.closeDetail(cx)).child("✕");
     const header = v_flex().flex_none().gap(12).px(24).pt(18).pb(20).border_b_1().border_color(t.border)
@@ -510,6 +672,7 @@ export default class Jira extends View {
         .when(!!status, (e) => e.child(h_flex().gap(6).items_center().px(8).py(2).rounded_full().bg(tint(tone, 0.14))
           .child(div().size(6).rounded_full().bg(tone)).child(div().text_size(11).font_semibold().text_color(tone).child(status))))
         .child(div().flex_1())
+        .child(sendButton)
         .child(open)
         .child(close))
       .child(div().text_size(20).line_height(1.35).font_semibold().text_color(t.foreground).child(card ? renderField("summary", card) : d.key));
@@ -530,6 +693,64 @@ export default class Jira extends View {
       .child(footer);
     return div().id("detail-backdrop").absolute().inset(0).flex().items_center().justify_center().bg("#00000099")
       .on_mouse_down("left", (_, cx) => { cx.stop_propagation(); this.closeDetail(cx); })
+      .on_mouse_up("left", (_, cx) => cx.stop_propagation())
+      .child(panel);
+  }
+
+  // The dialog that starts an agent on an issue: which agent, where, what the issue contributes, and extra instructions.
+  private sendOverlay(d: Send): Element {
+    const t = theme();
+    const v = d.view;
+    const card = v.kind === "ready" ? v.card : this.ready()?.cards.find((c) => c.key === d.key);
+    const busy = v.kind !== "ready" || d.pending;
+    const config = this.config!.agent;
+    const options = [...this.agents.filter((a) => a.installed).map((a) => ({ name: a.name, run: a.run }))];
+    if (!options.some((o) => sameArgv(o.run, config.command))) options.unshift({ name: config.command.join(" "), run: config.command });
+    const folder = this.folderInput.value();
+    const recent = this.recent();
+    const contextIds = [...CONTEXT_FIELDS, ...config.context.filter((id) => !CONTEXT_FIELDS.includes(id) && id !== "key" && id !== "summary")];
+    const toggle = (id: string) => {
+      const next = new Set(d.context);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    };
+    const row = (title: string, ...body: Element[]) => v_flex().gap(6).child(caption(title)).children(body);
+    const close = div().id("send-close").size(28).flex_none().rounded(6).flex().items_center().justify_center().cursor_pointer()
+      .text_color(t.muted).hover((h) => h.bg(t.hover).text_color(t.foreground)).on_click((_, cx) => this.closeSend(cx)).child("✕");
+    const header = v_flex().flex_none().gap(4).px(24).pt(18).pb(16).border_b_1().border_color(t.border)
+      .child(h_flex().gap(8).items_center()
+        .child(div().flex_1().min_w_0().text_size(16).font_semibold().text_color(t.foreground).child(`Send ${d.key} to agent`))
+        .child(close))
+      .child(div().text_color(t.muted).child(card ? renderField("summary", card) : "…"));
+    const body = v_flex().gap(18)
+      .child(row("Agent", h_flex().gap(6).items_center().flex_wrap().children(options.map((o, i) =>
+        chip(`send-agent-${i}`, o.name, sameArgv(o.run, d.command), (cx) => this.patchSend(cx, d.gen, { command: o.run }))))))
+      .child(row("Folder",
+        h_flex().gap(8).items_center()
+          .child(div().flex_1().child(this.textField(this.folderInput)))
+          .child(this.actionButton("send-browse", "Browse…", false, d.pending, (cx) => this.browseFolder(cx))),
+        ...(recent.length ? [h_flex().gap(6).items_center().flex_wrap().children(recent.map((f, i) =>
+          chip(`send-recent-${i}`, f, f === folder, (cx) => { this.folderInput.set_value(f); cx.notify(); })))] : [])))
+      .child(row("Context", h_flex().gap(6).items_center().flex_wrap().children(contextIds.map((id) =>
+        chip(`send-context-${id}`, label(id), d.context.has(id), (cx) => this.patchSend(cx, d.gen, { context: toggle(id) }))))))
+      .child(row("Extra instructions", this.textArea(this.extraInput, d.pending)))
+      .when(v.kind === "error", (e) => e.child(div().px(12).py(8).rounded(6).border_1().border_color(t.blocked).bg(tint(t.blocked, 0.08)).text_color(t.blocked)
+        .child(v.kind === "error" ? v.message : "")));
+    const footer = h_flex().flex_none().gap(8).items_center().px(24).py(12).border_t_1().border_color(t.border).bg(t.surface)
+      .child(d.error ? div().flex_1().min_w_0().text_size(12).text_color(t.blocked).child(d.error)
+        : div().flex_1().text_size(12).text_color(t.dim).child(v.kind === "loading" ? "Loading the issue…" : d.pending ? "Starting…" : "Esc to close"))
+      .child(this.actionButton("send-cancel", "Cancel", false, false, (cx) => this.closeSend(cx)))
+      .child(this.actionButton("send-start", "Start agent", true, busy, (cx) => this.submitSend(cx)));
+    const panel = v_flex().id("send").track_focus(this.sendFocus).w("85%").max_w(640).max_h("85%").rounded(12).overflow_hidden()
+      .bg(t.popover).border_1().border_color(t.border).shadow_lg().text_size(13)
+      .on_key_down((e, cx) => { if (e.key === "escape") this.closeSend(cx); })
+      .on_mouse_down("left", (_, cx) => cx.stop_propagation())
+      .on_mouse_up("left", (_, cx) => cx.stop_propagation())
+      .child(header)
+      .child(v_flex().id("send-body").flex_1().min_h_0().overflow_y_scroll().px(24).py(18).child(body))
+      .child(footer);
+    return div().id("send-backdrop").absolute().inset(0).flex().items_center().justify_center().bg("#00000099")
+      .on_mouse_down("left", (_, cx) => { cx.stop_propagation(); this.closeSend(cx); })
       .on_mouse_up("left", (_, cx) => cx.stop_propagation())
       .child(panel);
   }
@@ -723,6 +944,7 @@ export default class Jira extends View {
       root.child(this.cardBody(lifted).absolute().left(d.at.x - d.grab.x).top(d.at.y - d.grab.y).w(d.size.width).shadow_lg().border_color(t.selected));
     }
     if (this.detail) root.child(this.detailOverlay(this.detail));
+    if (this.send) root.child(this.sendOverlay(this.send));
     return root;
   }
 
