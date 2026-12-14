@@ -121,6 +121,13 @@ export const label = (id: string): string => def(id).label;
 // Jira fields to request for a card layout; status is always needed to place cards.
 export const jiraFields = (card: readonly string[]): string[] => [...new Set([...card.map((id) => def(id).jiraField), "status"])];
 
+// What a card offers a board filter on: one value per array element, else the rendered value; "None" when empty.
+export function filterValues(id: string, card: Card): string[] {
+  const raw = card.fields[def(id).jiraField];
+  const values = Array.isArray(raw) ? raw.map(renderGeneric).filter(Boolean) : [renderField(id, card)].filter(Boolean);
+  return values.length ? values : ["None"];
+}
+
 export function renderField(id: string, card: Card): string {
   const d = def(id);
   return d.render(d.jiraField === "key" ? card.key : card.fields[d.jiraField]);

@@ -8,7 +8,7 @@ import { Input, InputState, Textarea, TextareaState, h_flex, v_flex } from "gpui
 import { nextCommand } from "herdr";
 import { DEFAULT_CONFIG, loadConfig, loadCredentials, locateConfig, parseConfig, saveConfig } from "./config";
 import type { Config } from "./config";
-import { KNOWN_FIELDS, commentsOf, descriptionOf, jiraFields, label, renderField, textToAdf } from "./fields";
+import { KNOWN_FIELDS, commentsOf, descriptionOf, filterValues, jiraFields, label, renderField, textToAdf } from "./fields";
 import { JiraClient } from "./jira";
 import type { Board, Card, Column, Sprint } from "./jira";
 import { theme } from "./theme";
@@ -30,16 +30,18 @@ interface Draft {
   boards: number[];
   card: string[];
   detail: string[];
+  filters: string[];
   available: Board[]; // every board of the project, fetched on open, so boards outside the config can be picked
   boardsError: string | null; // why `available` couldn't be fetched
   error: string | null;
   saving: boolean;
 }
 
-type FieldList = "card" | "detail";
+type FieldList = "card" | "detail" | "filters";
 const LISTS: [FieldList, string, string][] = [
   ["card", "Card fields", "Fields on each card, top to bottom."],
   ["detail", "Detail fields", "Rows in the issue detail view."],
+  ["filters", "Board filters", "Fields you can filter the board by."],
 ];
 const CLICK_SLOP = 4; // px a press may move and still be a click
 
@@ -89,7 +91,7 @@ const avatar = (name: string, size: number) => {
 
 const labelsOf = (card: Card): string[] => (Array.isArray(card.fields.labels) ? card.fields.labels.filter((l): l is string => typeof l === "string") : []);
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
-const chip = (id: string, label: string, active: boolean, onClick: (cx: Context) => void) => {
+const chip = (id: string, label: string | Element, active: boolean, onClick: (cx: Context) => void) => {
   const t = theme();
   return div().id(id).px(8).py(3).rounded(6).cursor_pointer().flex_none()
     .bg(active ? t.selected : t.raised).text_color(active ? t.foreground : t.muted)
@@ -109,6 +111,7 @@ export default class Jira extends View {
   private credsInput!: InputState; // retained text state: created in init, never in render
   private fieldInput!: Record<FieldList, InputState>;
   private client: JiraClient | null = null;
+  private filter = new Map<string, Set<string>>(); // filter field id -> selected values; kept across board, sprint and reload
   private gen = 0; // bumped by every load; a result from an older one is dropped
   private drag: { key: string; from: number; over: number; grab: Point; size: Size; press: Point; at: Point | null } | null = null; // a card being dragged, the column under the pointer, the pointer in the root; `press` tells a click from a drag
   private detail: Detail | null = null; // the issue shown over the board
@@ -129,7 +132,7 @@ export default class Jira extends View {
     this.labelInput = InputState.new({ placeholder: "add label" });
     this.labelInput.on("submit", (_, cx) => this.addLabel(cx));
     this.credsInput = InputState.new({ placeholder: DEFAULT_CONFIG.credentials });
-    this.fieldInput = { card: InputState.new({ placeholder: "customfield_10016" }), detail: InputState.new({ placeholder: "customfield_10016" }) };
+    this.fieldInput = { card: InputState.new({ placeholder: "customfield_10016" }), detail: InputState.new({ placeholder: "customfield_10016" }), filters: InputState.new({ placeholder: "customfield_10016" }) };
     this.reload(cx);
     cx.spawn(async (cx) => {
       for (;;) {
@@ -183,6 +186,9 @@ export default class Jira extends View {
     });
   }
 
+  // Jira fields a board card needs: what it shows and what the filters read.
+  private boardFields = (): string[] => jiraFields([...this.config!.card, ...this.config!.filters]);
+
   private async loadBoards(config: Config, project: string): Promise<Board[]> {
     const client = this.client!;
     if (!config.boards.length) return client.listBoards(project);
@@ -197,7 +203,7 @@ export default class Jira extends View {
     const sprint = sprints.find((s) => s.id === wanted) ?? sprints.find((s) => s.state === "active") ?? sprints[0] ?? null;
     if (gen !== this.gen) return null;
     localStorage.setItem(this.lastBoard(), String(board.id));
-    const cards = board.type === "scrum" && !sprint ? [] : await client.issues(board, sprint, jiraFields(this.config!.card));
+    const cards = board.type === "scrum" && !sprint ? [] : await client.issues(board, sprint, this.boardFields());
     return { kind: "ready", boards, board, columns, sprints, sprint, cards, notice: null };
   }
 
@@ -224,7 +230,7 @@ export default class Jira extends View {
       }
       this.credsInput.set_value(config.credentials);
       for (const [list] of LISTS) this.fieldInput[list].set_value("");
-      this.settings = { boards: config.boards, card: config.card, detail: config.detail, available: [], boardsError: null, error, saving: false };
+      this.settings = { boards: config.boards, card: config.card, detail: config.detail, filters: config.filters, available: [], boardsError: null, error, saving: false };
       cx.notify();
       try {
         const creds = await loadCredentials(config);
@@ -244,7 +250,7 @@ export default class Jira extends View {
     this.draft(cx, { saving: true, error: null });
     cx.spawn(async (cx) => {
       try {
-        await saveConfig(snapshot, { credentials: this.credsInput.value().trim(), boards: d.boards, card: d.card, detail: d.detail });
+        await saveConfig(snapshot, { credentials: this.credsInput.value().trim(), boards: d.boards, card: d.card, detail: d.detail, filters: d.filters });
         if (g === this.settingsGen) this.closeSettings(cx);
         this.reload(cx);
       } catch (e) {
@@ -324,7 +330,7 @@ export default class Jira extends View {
         const s = this.ready();
         const [card, cards] = await Promise.all([
           client.issue(key, jiraFields(config.detail)),
-          s ? client.issues(s.board, s.sprint, jiraFields(config.card)).catch(() => null) : null,
+          s ? client.issues(s.board, s.sprint, this.boardFields()).catch(() => null) : null,
         ]);
         const cur = this.ready();
         if (cards && cur && s && cur.board.id === s.board.id && cur.sprint?.id === s.sprint?.id) this.set(cx, { ...cur, cards });
@@ -555,14 +561,15 @@ export default class Jira extends View {
         .child(h_flex().gap(2).flex_none()
           .child(icon(`up-${list}-${i}`, "↑", i > 0, false, (cx) => this.draft(cx, { [list]: move(i, -1) })))
           .child(icon(`down-${list}-${i}`, "↓", i < ids.length - 1, false, (cx) => this.draft(cx, { [list]: move(i, 1) })))
-          .child(icon(`rm-${list}-${i}`, "✕", ids.length > 1, true, (cx) => this.draft(cx, { [list]: ids.filter((_, j) => j !== i) }))));
+          .child(icon(`rm-${list}-${i}`, "✕", list === "filters" || ids.length > 1, true, (cx) => this.draft(cx, { [list]: ids.filter((_, j) => j !== i) }))));
     const addable = KNOWN_FIELDS.filter((f) => !ids.includes(f));
     const pill = (f: string) =>
       div().id(`add-${list}-${f}`).px(8).py(3).rounded(12).flex_none().border_1().border_dashed().border_color(t.border)
         .text_size(12).text_color(t.muted).cursor_pointer().hover((h) => h.bg(t.hover).text_color(t.foreground))
         .on_click((_, cx) => this.draft(cx, { [list]: [...ids, f] })).child(`+ ${label(f)}`);
     return this.section(title, desc,
-      v_flex().w_full().border_1().border_color(t.border).rounded(8).overflow_hidden().children(ids.map(row)),
+      v_flex().w_full().border_1().border_color(t.border).rounded(8).overflow_hidden()
+        .children(ids.length ? ids.map(row) : [div().px(10).py(6).text_color(t.muted).child("No filters.")]),
       v_flex().gap(8)
         .child(div().text_size(12).text_color(t.muted).child("Add field"))
         .when(addable.length > 0, (e) => e.child(h_flex().gap(6).items_center().flex_wrap().children(addable.map(pill))))
@@ -625,7 +632,7 @@ export default class Jira extends View {
     const s = this.ready();
     if (!s || s.sprint?.id === sprint.id) return;
     localStorage.setItem(this.lastSprint(), String(sprint.id));
-    this.run(cx, "Loading sprint…", async () => ({ ...s, sprint, cards: await this.client!.issues(s.board, sprint, jiraFields(this.config!.card)), notice: null }));
+    this.run(cx, "Loading sprint…", async () => ({ ...s, sprint, cards: await this.client!.issues(s.board, sprint, this.boardFields()), notice: null }));
   }
 
   private moveBy(cx: Context, key: string, step: 1 | -1) {
@@ -656,7 +663,7 @@ export default class Jira extends View {
         await client.transition(key, via.id);
         if (gen !== this.gen) return;
         this.set(cx, { ...notice(null), cards: s.cards.map((c) => (c.key === key ? { ...c, statusId: via.toId } : c)) });
-        const cards = await client.issues(s.board, s.sprint, jiraFields(this.config!.card));
+        const cards = await client.issues(s.board, s.sprint, this.boardFields());
         if (gen === this.gen) this.set(cx, { ...notice(null), cards });
       } catch (e) {
         if (gen === this.gen) this.set(cx, notice(`moving ${key} to "${target.name}" failed: ${messageOf(e)}`));
@@ -699,6 +706,8 @@ export default class Jira extends View {
           : div().text_color(t.muted).child("No active or future sprints"),
       );
     }
+    const filters = this.filterRow(s);
+    if (filters) root.child(filters);
     if (s.notice) root.child(div().text_color(t.blocked).child(s.notice));
     root.child(
       h_flex().flex_1().min_h_0().gap(8).items_stretch().children(s.columns.map((col, i) => this.column(s, col, i))),
@@ -710,6 +719,41 @@ export default class Jira extends View {
     }
     if (this.detail) root.child(this.detailOverlay(this.detail));
     return root;
+  }
+
+  private visible(cards: Card[]): Card[] {
+    const active = [...this.filter].filter(([, v]) => v.size);
+    return active.length ? cards.filter((c) => active.every(([id, v]) => filterValues(id, c).some((x) => v.has(x)))) : cards;
+  }
+
+  private toggleFilter(cx: Context, id: string, value: string) {
+    const next = new Map(this.filter);
+    const set = new Set(next.get(id));
+    if (!set.delete(value)) set.add(value);
+    next.set(id, set);
+    this.filter = next;
+    cx.notify();
+  }
+
+  // One caption and a row of toggle chips per filter field; values are the loaded cards' plus any still selected.
+  private filterRow(s: Ready): Element | null {
+    const t = theme();
+    const ids = this.config!.filters;
+    if (!ids.length) return null;
+    const last = new Set(["Unassigned", "None"]);
+    const groups = ids.map((id) => {
+      const picked = this.filter.get(id) ?? new Set<string>();
+      const values = [...new Set([...s.cards.flatMap((c) => filterValues(id, c)), ...picked])]
+        .sort((a, b) => +last.has(a) - +last.has(b) || a.localeCompare(b));
+      return h_flex().gap(6).items_center().flex_wrap()
+        .child(div().text_size(11).font_semibold().text_color(t.dim).child(label(id).toUpperCase()))
+        .children(values.map((v) => chip(`filter-${id}-${v}`,
+          PERSON_FIELDS.has(id) && !last.has(v) ? h_flex().gap(6).items_center().child(avatar(v, 16)).child(v) : v,
+          picked.has(v), (cx) => this.toggleFilter(cx, id, v))));
+    });
+    const any = [...this.filter.values()].some((v) => v.size);
+    return h_flex().gap(12).items_center().flex_wrap().children(groups)
+      .when(any, (e) => e.child(this.button("filter-clear", "Clear", (cx) => { this.filter = new Map(); cx.notify(); })));
   }
 
   private endDrag(cx: Context) {
@@ -726,7 +770,8 @@ export default class Jira extends View {
 
   private column(s: Ready, col: Column, index: number): Element {
     const t = theme();
-    const cards = s.cards.filter((c) => col.statusIds.includes(c.statusId));
+    const all = s.cards.filter((c) => col.statusIds.includes(c.statusId));
+    const cards = this.visible(all);
     const drag = this.drag;
     const target = !!drag && drag.over === index && drag.from !== index;
     return v_flex().id(`col-${index}`).flex_1().h_full().min_w_0().min_h_0().gap(6).p(6).rounded(8).bg(target ? t.selected : t.canvas)
@@ -743,7 +788,7 @@ export default class Jira extends View {
         if (Math.hypot(e.position.x - d.press.x, e.position.y - d.press.y) < CLICK_SLOP) this.openDetail(cx, d.key);
         else if (d.from !== index) this.move(cx, d.key, index);
       })
-      .child(div().text_color(t.muted).font_semibold().child(`${col.name} · ${cards.length}`))
+      .child(div().text_color(t.muted).font_semibold().child(`${col.name} · ${cards.length === all.length ? cards.length : `${cards.length} / ${all.length}`}`))
       .child(v_flex().id(`col-${index}-cards`).flex_1().min_h_0().gap(6).overflow_y_scroll().children(cards.map((c) => this.card(s, c, index))));
   }
 

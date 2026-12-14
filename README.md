@@ -6,6 +6,8 @@ A bare board view: pick a board, pick a sprint, see its issues in the board's
 columns, and move an issue to another column by dragging its card, or to the neighbouring one with `‹` / `›`. `↻`
 reloads. Clicking a card opens an overlay with the issue's details; click outside it, `✕` or Esc closes it,
 and "Open in Jira" opens the issue in your browser. The last board and sprint are remembered.
+Below the sprints, a filter row has one group of toggle chips per configured filter field (assignee by default):
+select values to show only matching cards, with `Clear` to reset. Columns then count `shown / total`.
 
 ## Configure
 
@@ -18,7 +20,8 @@ writes an example; format under Testing). Optional
   "credentials": "~/.config/herdr-jira/credentials.json",
   "boards": [],
   "card": ["key", "summary", "assignee", "priority"],
-  "detail": ["summary", "status", "assignee", "reporter", "priority", "issuetype", "labels", "created", "updated", "description", "comment"]
+  "detail": ["summary", "status", "assignee", "reporter", "priority", "issuetype", "labels", "created", "updated", "description", "comment"],
+  "filters": ["assignee"]
 }
 ```
 
@@ -31,11 +34,13 @@ writes an example; format under Testing). Optional
   `description` is rendered from Atlassian Document Format to plain text, and
   `comment` as the issue's comment thread, oldest first.
   Key and summary are always in the overlay's header. Empty values are skipped.
+- `filters`: the fields the board can be filtered by, in order, from the same ids (may be empty).
+  Array fields such as `labels` offer one chip per element; cards with no value count as `None`.
 
 An invalid config shows the problem in the mod instead of the board.
 
 The ⚙ button (or `jira.settings`) opens a settings panel that edits this file:
-toggle boards, add, remove and reorder card and detail fields (known ids or a custom
+toggle boards, add, remove and reorder card, detail and filter fields (known ids or a custom
 one), and set the credentials path. Save writes the file in place and reloads;
 it refuses if the file changed on disk since the panel opened.
 
