@@ -289,7 +289,8 @@ export default class Jira extends View {
   render() {
     const t = theme();
     const root = v_flex().id("jira").size_full().bg(t.surface).p(10).gap(8).text_size(13)
-      .on_mouse_up("left", (_, cx) => this.endDrag(cx));
+      .on_mouse_up("left", (_, cx) => this.endDrag(cx))
+      .on_hover((hovered, cx) => { if (!hovered) this.endDrag(cx); });
     if (this.settings) return this.settingsPanel(this.settings);
     const s = this.state;
     if (s.kind === "loading") return root.child(div().text_color(t.muted).child(s.what));
@@ -344,10 +345,11 @@ export default class Jira extends View {
         cx.notify();
       })
       .on_mouse_up("left", (_, cx) => {
-        if (!drag) return;
+        const d = this.drag;
+        if (!d) return;
         this.drag = null;
         cx.notify();
-        if (drag.from !== index) this.move(cx, drag.key, index);
+        if (d.from !== index) this.move(cx, d.key, index);
       })
       .child(div().text_color(t.muted).font_semibold().child(`${col.name} · ${cards.length}`))
       .child(v_flex().id(`col-${index}-cards`).flex_1().min_h_0().gap(6).overflow_y_scroll().children(cards.map((c) => this.card(s, c, index))));
