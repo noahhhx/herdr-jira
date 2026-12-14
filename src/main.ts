@@ -7,7 +7,7 @@ import type { Color, Context, Element, FocusHandle, Point, Size } from "gpui-kit
 import { Input, InputState, Textarea, TextareaState, h_flex, v_flex } from "gpui-base";
 import { nextCommand } from "herdr";
 import { DEFAULT_CONFIG, loadConfig, loadCredentials, locateConfig, parseConfig, saveConfig } from "./config";
-import type { Config } from "./config";
+import type { AgentConfig, Config } from "./config";
 import { KNOWN_FIELDS, commentsOf, descriptionOf, filterValues, jiraFields, label, renderField, textToAdf } from "./fields";
 import { JiraClient } from "./jira";
 import type { Board, Card, Column, Sprint } from "./jira";
@@ -31,6 +31,7 @@ interface Draft {
   card: string[];
   detail: string[];
   filters: string[];
+  agent: AgentConfig;
   available: Board[]; // every board of the project, fetched on open, so boards outside the config can be picked
   boardsError: string | null; // why `available` couldn't be fetched
   error: string | null;
@@ -234,7 +235,7 @@ export default class Jira extends View {
       }
       this.credsInput.set_value(config.credentials);
       for (const [list] of LISTS) this.fieldInput[list].set_value("");
-      this.settings = { boards: config.boards, card: config.card, detail: config.detail, filters: config.filters, available: [], boardsError: null, error, saving: false };
+      this.settings = { boards: config.boards, card: config.card, detail: config.detail, filters: config.filters, agent: config.agent, available: [], boardsError: null, error, saving: false };
       cx.notify();
       try {
         const creds = await loadCredentials(config);
@@ -254,7 +255,7 @@ export default class Jira extends View {
     this.draft(cx, { saving: true, error: null });
     cx.spawn(async (cx) => {
       try {
-        await saveConfig(snapshot, { credentials: this.credsInput.value().trim(), boards: d.boards, card: d.card, detail: d.detail, filters: d.filters });
+        await saveConfig(snapshot, { credentials: this.credsInput.value().trim(), boards: d.boards, card: d.card, detail: d.detail, filters: d.filters, agent: d.agent });
         if (g === this.settingsGen) this.closeSettings(cx);
         this.reload(cx);
       } catch (e) {

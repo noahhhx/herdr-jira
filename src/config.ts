@@ -5,12 +5,22 @@
 import { mkdir } from "fs/promises";
 import { appHome, home, readTextFile, writeTextFile } from "herdr";
 
+// How "Send to agent" starts an agent: its argv (the task is appended as the last argument), text put before every task,
+// the folder it starts in unless one was used before, and the issue fields its task carries.
+export interface AgentConfig {
+  command: string[];
+  prompt: string;
+  folder: string;
+  context: string[];
+}
+
 export interface Config {
   credentials: string;
   boards: number[];
   card: string[];
   detail: string[];
   filters: string[];
+  agent: AgentConfig;
 }
 
 export interface Credentials {
@@ -26,11 +36,12 @@ export const DEFAULT_CONFIG: Config = {
   card: ["key", "summary", "assignee", "priority"],
   detail: ["summary", "status", "assignee", "reporter", "priority", "issuetype", "labels", "created", "updated", "description", "comment"],
   filters: ["assignee"],
+  agent: { command: ["pi"], prompt: "", folder: "~", context: ["issuetype", "status", "priority", "labels", "description", "comment"] },
 };
 
 export class ConfigError extends Error {}
 
-const expand = (path: string) => (path.startsWith("~/") ? home() + path.slice(1) : path);
+export const expand = (path: string) => (path === "~" ? home() : path.startsWith("~/") ? home() + path.slice(1) : path);
 
 function parseJson(text: string, source: string): Record<string, unknown> {
   let raw: unknown;
@@ -47,7 +58,7 @@ export function parseConfig(text: string | null, source: string): Config {
   if (text === null) return DEFAULT_CONFIG;
   const raw = parseJson(text, source);
   const unknown = Object.keys(raw).filter((k) => !Object.hasOwn(DEFAULT_CONFIG, k));
-  if (unknown.length) throw new ConfigError(`${source}: unknown key "${unknown[0]}" (expected credentials, boards, card, detail, filters)`);
+  if (unknown.length) throw new ConfigError(`${source}: unknown key "${unknown[0]}" (expected credentials, boards, card, detail, filters, agent)`);
   const credentials = raw.credentials ?? DEFAULT_CONFIG.credentials;
   if (typeof credentials !== "string" || !credentials) throw new ConfigError(`${source}: "credentials" must be a file path`);
   const boards = raw.boards ?? DEFAULT_CONFIG.boards;
@@ -58,7 +69,25 @@ export function parseConfig(text: string | null, source: string): Config {
   if (!Array.isArray(detail) || !detail.length || !detail.every((f) => typeof f === "string" && f)) throw new ConfigError(`${source}: "detail" must be a non-empty array of field ids`);
   const filters = raw.filters ?? DEFAULT_CONFIG.filters;
   if (!Array.isArray(filters) || !filters.every((f) => typeof f === "string" && f)) throw new ConfigError(`${source}: "filters" must be an array of field ids`);
-  return { credentials, boards: boards as number[], card: card as string[], detail: detail as string[], filters: filters as string[] };
+  return { credentials, boards: boards as number[], card: card as string[], detail: detail as string[], filters: filters as string[], agent: parseAgent(raw.agent, source) };
+}
+
+function parseAgent(raw: unknown, source: string): AgentConfig {
+  const d = DEFAULT_CONFIG.agent;
+  if (raw === undefined) return d;
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new ConfigError(`${source}: "agent" must be an object`);
+  const o = raw as Record<string, unknown>;
+  const unknown = Object.keys(o).filter((k) => !Object.hasOwn(d, k));
+  if (unknown.length) throw new ConfigError(`${source}: unknown key "agent.${unknown[0]}" (expected command, prompt, folder, context)`);
+  const command = o.command ?? d.command;
+  if (!Array.isArray(command) || !command.length || !command.every((a) => typeof a === "string" && a)) throw new ConfigError(`${source}: "agent.command" must be a non-empty array of strings (the program and its arguments)`);
+  const prompt = o.prompt ?? d.prompt;
+  if (typeof prompt !== "string") throw new ConfigError(`${source}: "agent.prompt" must be a string`);
+  const folder = o.folder ?? d.folder;
+  if (typeof folder !== "string" || !folder) throw new ConfigError(`${source}: "agent.folder" must be a folder path`);
+  const context = o.context ?? d.context;
+  if (!Array.isArray(context) || !context.every((f) => typeof f === "string" && f)) throw new ConfigError(`${source}: "agent.context" must be an array of field ids`);
+  return { command: command as string[], prompt, folder, context: context as string[] };
 }
 
 // The config as read from the file in use; `text` is the compare-and-swap snapshot saveConfig writes against.
@@ -83,7 +112,7 @@ export async function loadConfig(): Promise<LoadedConfig> {
 }
 
 export const serializeConfig = (c: Config): string =>
-  JSON.stringify({ credentials: c.credentials, boards: c.boards, card: c.card, detail: c.detail, filters: c.filters }, null, 2) + "\n";
+  JSON.stringify({ credentials: c.credentials, boards: c.boards, card: c.card, detail: c.detail, filters: c.filters, agent: c.agent }, null, 2) + "\n";
 
 // Validate by round-tripping through the parser, then write only if the file is still what we read.
 export async function saveConfig(loaded: { path: string; text: string | null }, next: Config): Promise<void> {
