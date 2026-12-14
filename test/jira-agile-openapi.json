@@ -1,0 +1,2140 @@
+{
+  "openapi": "3.0.1",
+  "info": {
+    "title": "Jira Software Cloud API",
+    "version": "1001.0.0"
+  },
+  "paths": {
+    "/rest/agile/1.0/board": {
+      "get": {
+        "deprecated": false,
+        "description": "Returns all boards. This only includes boards that the user has permission to view.\n\n**Deprecation notice:** The required OAuth 2.0 scopes will be updated on February 15, 2024.\n\n *  `read:board-scope:jira-software`, `read:project:jira`",
+        "operationId": "getAllBoards",
+        "parameters": [
+          {
+            "description": "The starting index of the returned boards. Base index: 0. See the 'Pagination' section at the top of this page for more details.",
+            "in": "query",
+            "name": "startAt",
+            "schema": {
+              "default": 0,
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The maximum number of boards to return per page. See the 'Pagination' section at the top of this page for more details.",
+            "in": "query",
+            "name": "maxResults",
+            "schema": {
+              "default": 50,
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Filters results to boards of the specified types. Valid values: scrum, kanban, simple.",
+            "in": "query",
+            "name": "type",
+            "schema": {
+              "additionalProperties": false,
+              "type": "object"
+            }
+          },
+          {
+            "description": "Filters results to boards that match or partially match the specified name.",
+            "in": "query",
+            "name": "name",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Filters results to boards that are relevant to a project. Relevance means that the jql filter defined in board contains a reference to a project.",
+            "in": "query",
+            "name": "projectKeyOrId",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "accountIdLocation",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "projectLocation",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Appends private boards to the end of the list. The name and type fields are excluded for security reasons.",
+            "in": "query",
+            "name": "includePrivate",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "If set to true, negate filters used for querying by location. By default false.",
+            "in": "query",
+            "name": "negateLocationFiltering",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Ordering of the results by a given field. If not provided, values will not be sorted. Valid values: name.",
+            "in": "query",
+            "name": "orderBy",
+            "schema": {
+              "enum": [
+                "name",
+                "-name",
+                "+name"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "List of fields to expand for each board. Valid values: admins, permissions.",
+            "in": "query",
+            "name": "expand",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Filters results to boards that are relevant to a project types. Support Jira Software, Jira Service Management. Valid values: software, service\\_desk. By default software.",
+            "in": "query",
+            "name": "projectTypeLocation",
+            "schema": {
+              "items": {
+                "default": "",
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          {
+            "description": "Filters results to boards that are relevant to a filter. Not supported for next-gen boards.",
+            "in": "query",
+            "name": "filterId",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": "{\"isLast\":false,\"maxResults\":2,\"startAt\":1,\"total\":5,\"values\":[{\"id\":84,\"name\":\"scrum board\",\"self\":\"https://your-domain.atlassian.net/rest/agile/1.0/board/84\",\"type\":\"scrum\"},{\"id\":92,\"name\":\"kanban board\",\"self\":\"https://your-domain.atlassian.net/rest/agile/1.0/board/92\",\"type\":\"kanban\"}]}",
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "isLast": {
+                      "type": "boolean"
+                    },
+                    "maxResults": {
+                      "format": "int32",
+                      "type": "integer"
+                    },
+                    "startAt": {
+                      "format": "int64",
+                      "type": "integer"
+                    },
+                    "total": {
+                      "format": "int64",
+                      "type": "integer"
+                    },
+                    "values": {
+                      "items": {
+                        "additionalProperties": false,
+                        "description": "Details about a board.",
+                        "properties": {
+                          "admins": {
+                            "allOf": [
+                              {
+                                "additionalProperties": false,
+                                "description": "The users and groups who own the board.",
+                                "properties": {
+                                  "groups": {
+                                    "items": {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "name": {
+                                          "type": "string"
+                                        },
+                                        "self": {
+                                          "format": "uri",
+                                          "type": "string"
+                                        }
+                                      },
+                                      "type": "object"
+                                    },
+                                    "type": "array"
+                                  },
+                                  "users": {
+                                    "items": {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "accountId": {
+                                          "description": "The account ID of the user, which uniquely identifies the user across all Atlassian products. For example, *5b10ac8d82e05b22cc7d4ef5*.",
+                                          "maxLength": 128,
+                                          "type": "string"
+                                        },
+                                        "active": {
+                                          "description": "Whether the user is active.",
+                                          "type": "boolean"
+                                        },
+                                        "avatarUrls": {
+                                          "allOf": [
+                                            {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "16x16": {
+                                                  "description": "The URL of the user's 16x16 pixel avatar.",
+                                                  "format": "uri",
+                                                  "type": "string"
+                                                },
+                                                "24x24": {
+                                                  "description": "The URL of the user's 24x24 pixel avatar.",
+                                                  "format": "uri",
+                                                  "type": "string"
+                                                },
+                                                "32x32": {
+                                                  "description": "The URL of the user's 32x32 pixel avatar.",
+                                                  "format": "uri",
+                                                  "type": "string"
+                                                },
+                                                "48x48": {
+                                                  "description": "The URL of the user's 48x48 pixel avatar.",
+                                                  "format": "uri",
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "type": "object"
+                                            }
+                                          ],
+                                          "description": "The avatars of the user."
+                                        },
+                                        "displayName": {
+                                          "description": "The display name of the user. Depending on the user’s privacy setting, this may return an alternative value.",
+                                          "type": "string"
+                                        },
+                                        "key": {
+                                          "description": "This property is deprecated in favor of `accountId` because of privacy changes. See the [migration guide](https://developer.atlassian.com/cloud/jira/platform/deprecation-notice-user-privacy-api-migration-guide/) for details.  \nThe key of the user.",
+                                          "type": "string"
+                                        },
+                                        "name": {
+                                          "description": "This property is deprecated in favor of `accountId` because of privacy changes. See the [migration guide](https://developer.atlassian.com/cloud/jira/platform/deprecation-notice-user-privacy-api-migration-guide/) for details.  \nThe username of the user.",
+                                          "type": "string"
+                                        },
+                                        "self": {
+                                          "description": "The URL of the user.",
+                                          "format": "uri",
+                                          "type": "string"
+                                        }
+                                      },
+                                      "type": "object"
+                                    },
+                                    "type": "array"
+                                  }
+                                },
+                                "type": "object"
+                              }
+                            ],
+                            "readOnly": true
+                          },
+                          "canEdit": {
+                            "description": "Whether the board can be edited.",
+                            "readOnly": true,
+                            "type": "boolean"
+                          },
+                          "favourite": {
+                            "description": "Whether the board is selected as a favorite.",
+                            "readOnly": true,
+                            "type": "boolean"
+                          },
+                          "id": {
+                            "description": "The ID of the board.",
+                            "format": "int64",
+                            "type": "integer"
+                          },
+                          "isPrivate": {
+                            "description": "Whether the board is private.",
+                            "readOnly": true,
+                            "type": "boolean"
+                          },
+                          "location": {
+                            "additionalProperties": false,
+                            "description": "The container that the board is located in.",
+                            "properties": {
+                              "avatarURI": {
+                                "format": "uri",
+                                "type": "string"
+                              },
+                              "displayName": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "projectId": {
+                                "format": "int64",
+                                "type": "integer"
+                              },
+                              "projectKey": {
+                                "type": "string"
+                              },
+                              "projectName": {
+                                "type": "string"
+                              },
+                              "projectTypeKey": {
+                                "type": "string"
+                              },
+                              "userAccountId": {
+                                "type": "string"
+                              },
+                              "userId": {
+                                "format": "int64",
+                                "type": "integer"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "name": {
+                            "description": "The name of the board.",
+                            "type": "string"
+                          },
+                          "self": {
+                            "description": "The URL of the board.",
+                            "format": "uri",
+                            "readOnly": true,
+                            "type": "string"
+                          },
+                          "type": {
+                            "description": "The type the board.",
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Returns the requested boards, at the specified page of the results."
+          },
+          "400": {
+            "description": "Returned if the request is invalid."
+          },
+          "401": {
+            "description": "Returned if the user is not logged in."
+          },
+          "403": {
+            "description": "Returned if the user does not have valid license."
+          }
+        },
+        "security": [
+          {
+            "basicAuth": []
+          },
+          {
+            "OAuth2": [
+              "read:board-scope:jira-software",
+              "read:project:jira"
+            ]
+          }
+        ],
+        "summary": "Get all boards",
+        "tags": [
+          "Board"
+        ],
+        "x-atlassian-data-security-policy": [
+          {
+            "app-access-rule-exempt": true
+          }
+        ],
+        "x-atlassian-connect-scope": "READ"
+      }
+    },
+    "/rest/agile/1.0/board/{boardId}/configuration": {
+      "get": {
+        "deprecated": false,
+        "description": "Get the board configuration. The response contains the following fields:\n\n *  `id` \\- ID of the board.\n *  `name` \\- Name of the board.\n *  `filter` \\- Reference to the filter used by the given board.\n *  `location` \\- Reference to the container that the board is located in. Includes the container type (Valid values: project, user).\n *  `subQuery` (Kanban only) - JQL subquery used by the given board.\n *  `columnConfig` \\- The column configuration lists the columns for the board, in the order defined in the column configuration. For each column, it shows the issue status mapping as well as the constraint type (Valid values: none, issueCount, issueCountExclSubs) for the min/max number of issues. Note, the last column with statuses mapped to it is treated as the \"Done\" column, which means that issues in that column will be marked as already completed.\n *  `estimation` (Scrum only) - Contains information about type of estimation used for the board. Valid values: none, issueCount, field. If the estimation type is \"field\", the ID and display name of the field used for estimation is also returned. Note, estimates for an issue can be updated by a PUT /rest/api/3/issue/\\{issueIdOrKey\\} request, however the fields must be on the screen. \"timeoriginalestimate\" field will never be on the screen, so in order to update it \"originalEstimate\" in \"timetracking\" field should be updated.\n *  `ranking` \\- Contains information about custom field used for ranking in the given board.",
+        "operationId": "getConfiguration",
+        "parameters": [
+          {
+            "description": "The ID of the board for which configuration is requested.",
+            "in": "path",
+            "name": "boardId",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": "{\"columnConfig\":{\"columns\":[{\"name\":\"To Do\",\"statuses\":[{\"id\":\"1\",\"self\":\"https://your-domain.atlassian.net/status/1\"},{\"id\":\"4\",\"self\":\"https://your-domain.atlassian.net/status/4\"}]},{\"max\":4,\"min\":2,\"name\":\"In progress\",\"statuses\":[{\"id\":\"3\",\"self\":\"https://your-domain.atlassian.net/status/3\"}]},{\"name\":\"Done\",\"statuses\":[{\"id\":\"5\",\"self\":\"https://your-domain.atlassian.net/status/5\"}]}],\"constraintType\":\"issueCount\"},\"estimation\":{\"field\":{\"displayName\":\"Story Points\",\"fieldId\":\"customfield_10002\"},\"type\":\"field\"},\"filter\":{\"id\":\"1001\",\"self\":\"https://your-domain.atlassian.net/filter/1001\"},\"id\":10000,\"location\":{\"id\":\"10010\",\"key\":\"PROJ\",\"name\":\"name\",\"self\":\"https://your-domain.atlassian.net/rest/api/3/project/10010\",\"type\":\"project\"},\"name\":\"Board\",\"ranking\":{\"rankCustomFieldId\":10020},\"self\":\"https://your-domain.atlassian.net/rest/agile/1.0/board/84/config\"}",
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "columnConfig": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "columns": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "max": {
+                                "format": "int32",
+                                "type": "integer"
+                              },
+                              "min": {
+                                "format": "int32",
+                                "type": "integer"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "statuses": {
+                                "items": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "id": {
+                                      "type": "string"
+                                    },
+                                    "self": {
+                                      "format": "uri",
+                                      "type": "string"
+                                    }
+                                  },
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "constraintType": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "estimation": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "field": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "displayName": {
+                              "type": "string"
+                            },
+                            "fieldId": {
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "type": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "filter": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "self": {
+                          "format": "uri",
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "id": {
+                      "format": "int64",
+                      "type": "integer"
+                    },
+                    "location": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "projectKeyOrId": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "enum": [
+                            "project",
+                            "user"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "ranking": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "rankCustomFieldId": {
+                          "format": "int64",
+                          "type": "integer"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "self": {
+                      "format": "uri",
+                      "type": "string"
+                    },
+                    "subQuery": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "query": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "type": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Returns the configuration of the board for given boardId."
+          },
+          "401": {
+            "description": "Returned if the user is not logged in."
+          },
+          "403": {
+            "description": "Returned if the user does not have a valid license."
+          },
+          "404": {
+            "description": "Returned if board does not exist or the user cannot view it."
+          }
+        },
+        "security": [
+          {
+            "basicAuth": []
+          },
+          {
+            "OAuth2": [
+              "read:board-scope.admin:jira-software",
+              "read:project:jira"
+            ]
+          }
+        ],
+        "summary": "Get configuration",
+        "tags": [
+          "Board"
+        ],
+        "x-atlassian-data-security-policy": [
+          {
+            "app-access-rule-exempt": true
+          }
+        ],
+        "x-atlassian-connect-scope": "READ"
+      }
+    },
+    "/rest/agile/1.0/board/{boardId}/sprint": {
+      "get": {
+        "deprecated": false,
+        "description": "Returns all sprints from a board, for a given board ID. This only includes sprints that the user has permission to view.",
+        "operationId": "getAllSprints",
+        "parameters": [
+          {
+            "description": "The ID of the board that contains the requested sprints.",
+            "in": "path",
+            "name": "boardId",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The starting index of the returned sprints. Base index: 0. See the 'Pagination' section at the top of this page for more details.",
+            "in": "query",
+            "name": "startAt",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The maximum number of sprints to return per page. See the 'Pagination' section at the top of this page for more details.",
+            "in": "query",
+            "name": "maxResults",
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Filters results to sprints in specified states. Valid values: future, active, closed. You can define multiple states separated by commas, e.g. state=active,closed",
+            "in": "query",
+            "name": "state",
+            "schema": {
+              "additionalProperties": false,
+              "type": "object"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": "{\"isLast\":false,\"maxResults\":2,\"startAt\":1,\"total\":5,\"values\":[{\"id\":37,\"self\":\"https://your-domain.atlassian.net/rest/agile/1.0/sprint/23\",\"state\":\"closed\",\"name\":\"sprint 1\",\"startDate\":\"2015-04-11T15:22:00.000+10:00\",\"endDate\":\"2015-04-20T01:22:00.000+10:00\",\"completeDate\":\"2015-04-20T11:04:00.000+10:00\",\"originBoardId\":5,\"goal\":\"sprint 1 goal\"},{\"id\":72,\"self\":\"https://your-domain.atlassian.net/rest/agile/1.0/sprint/73\",\"state\":\"future\",\"name\":\"sprint 2\",\"goal\":\"sprint 2 goal\"}]}"
+              }
+            },
+            "description": "Returns the requested sprints, at the specified page of the results. Sprints will be ordered first by state (i.e. closed, active, future) then by their position in the backlog."
+          },
+          "400": {
+            "description": "Returned if the request is invalid."
+          },
+          "401": {
+            "description": "Returned if the user is not logged in."
+          },
+          "403": {
+            "description": "Returned if the user does not have a valid license."
+          },
+          "404": {
+            "description": "Returned if board does not exist or the user does not have permission to view it."
+          }
+        },
+        "security": [
+          {
+            "basicAuth": []
+          },
+          {
+            "OAuth2": [
+              "read:sprint:jira-software"
+            ]
+          }
+        ],
+        "summary": "Get all sprints",
+        "tags": [
+          "Board"
+        ],
+        "x-atlassian-data-security-policy": [
+          {
+            "app-access-rule-exempt": true
+          }
+        ],
+        "x-atlassian-connect-scope": "READ"
+      }
+    },
+    "/rest/agile/1.0/board/{boardId}/issue": {
+      "get": {
+        "deprecated": true,
+        "description": "**This operation is currently being removed.** It was deprecated in [CHANGE-3193](https://developer.atlassian.com/changelog/#CHANGE-3193) and stops working from 30 January 2027. Use [Get issues for board (enhanced)](https://developer.atlassian.com/cloud/jira/software/rest/api-group-board/#api-rest-software-1-0-board-boardid-issue-get) (`GET /rest/software/{version}/board/{boardId}/issue`) instead. The replacement uses token-based pagination (`nextPageToken`) rather than offset-based pagination (`startAt`).\n\nReturns all issues from a board, for a given board ID. This only includes issues that the user has permission to view. An issue belongs to the board if its status is mapped to the board's column. Epic issues do not belongs to the scrum boards. Note, if the user does not have permission to view the board, no issues will be returned at all. Issues returned from this resource include Agile fields, like sprint, closedSprints, flagged, and epic. By default, the returned issues are ordered by rank.",
+        "operationId": "getIssuesForBoard",
+        "parameters": [
+          {
+            "description": "The ID of the board that contains the requested issues.",
+            "in": "path",
+            "name": "boardId",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The starting index of the returned issues. Base index: 0. See the 'Pagination' section at the top of this page for more details.",
+            "in": "query",
+            "name": "startAt",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The maximum number of issues to return per page. See the 'Pagination' section at the top of this page for more details. Note, the total number of issues returned is limited by the property 'jira.search.views.default.max' in your Jira instance. If you exceed this limit, your results will be truncated.",
+            "in": "query",
+            "name": "maxResults",
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Filters results using a JQL query. If you define an order in your JQL query, it will override the default order of the returned issues.  \nNote that `username` and `userkey` can't be used as search terms for this parameter due to privacy reasons. Use `accountId` instead.",
+            "in": "query",
+            "name": "jql",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Specifies whether to validate the JQL query or not. Default: true.",
+            "in": "query",
+            "name": "validateQuery",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "The list of fields to return for each issue. By default, all navigable and Agile fields are returned.",
+            "in": "query",
+            "name": "fields",
+            "schema": {
+              "items": {
+                "additionalProperties": false,
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          {
+            "description": "This parameter is currently not used.",
+            "in": "query",
+            "name": "expand",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": "{\"expand\":\"names,schema\",\"issues\":[{\"expand\":\"\",\"fields\":{\"flagged\":true,\"sprint\":{\"id\":37,\"self\":\"https://your-domain.atlassian.net/rest/agile/1.0/sprint/13\",\"state\":\"future\",\"name\":\"sprint 2\",\"goal\":\"sprint 2 goal\"},\"closedSprints\":[{\"id\":37,\"self\":\"https://your-domain.atlassian.net/rest/agile/1.0/sprint/23\",\"state\":\"closed\",\"name\":\"sprint 1\",\"startDate\":\"2015-04-11T15:22:00.000+10:00\",\"endDate\":\"2015-04-20T01:22:00.000+10:00\",\"completeDate\":\"2015-04-20T11:04:00.000+10:00\",\"goal\":\"sprint 1 goal\"}],\"description\":\"example bug report\",\"project\":{\"avatarUrls\":{\"16x16\":\"https://your-domain.atlassian.net/secure/projectavatar?size=xsmall&pid=10000\",\"24x24\":\"https://your-domain.atlassian.net/secure/projectavatar?size=small&pid=10000\",\"32x32\":\"https://your-domain.atlassian.net/secure/projectavatar?size=medium&pid=10000\",\"48x48\":\"https://your-domain.atlassian.net/secure/projectavatar?size=large&pid=10000\"},\"id\":\"10000\",\"insight\":{\"lastIssueUpdateTime\":\"2021-04-22T05:37:05.000+0000\",\"totalIssueCount\":100},\"key\":\"EX\",\"name\":\"Example\",\"projectCategory\":{\"description\":\"First Project Category\",\"id\":\"10000\",\"name\":\"FIRST\",\"self\":\"https://your-domain.atlassian.net/rest/api/3/projectCategory/10000\"},\"self\":\"https://your-domain.atlassian.net/rest/api/3/project/EX\",\"simplified\":false,\"style\":\"classic\"},\"comment\":[{\"author\":{\"accountId\":\"5b10a2844c20165700ede21g\",\"active\":false,\"displayName\":\"Mia Krystof\",\"self\":\"https://your-domain.atlassian.net/rest/api/3/user?accountId=5b10a2844c20165700ede21g\"},\"body\":{\"type\":\"doc\",\"version\":1,\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"Lorem ipsum dolor sit amet, consectetur adipiscing elit. Pellentesque eget venenatis elit. Duis eu justo eget augue iaculis fermentum. Sed semper quam laoreet nisi egestas at posuere augue semper.\"}]}]},\"created\":\"2021-01-17T12:34:00.000+0000\",\"id\":\"10000\",\"self\":\"https://your-domain.atlassian.net/rest/api/3/issue/10010/comment/10000\",\"updateAuthor\":{\"accountId\":\"5b10a2844c20165700ede21g\",\"active\":false,\"displayName\":\"Mia Krystof\",\"self\":\"https://your-domain.atlassian.net/rest/api/3/user?accountId=5b10a2844c20165700ede21g\"},\"updated\":\"2021-01-18T23:45:00.000+0000\",\"visibility\":{\"identifier\":\"Administrators\",\"type\":\"role\",\"value\":\"Administrators\"}}],\"epic\":{\"id\":37,\"self\":\"https://your-domain.atlassian.net/rest/agile/1.0/epic/23\",\"name\":\"epic 1\",\"summary\":\"epic 1 summary\",\"color\":{\"key\":\"color_4\"},\"done\":true},\"worklog\":[{\"author\":{\"accountId\":\"5b10a2844c20165700ede21g\",\"active\":false,\"displayName\":\"Mia Krystof\",\"self\":\"https://your-domain.atlassian.net/rest/api/3/user?accountId=5b10a2844c20165700ede21g\"},\"comment\":{\"type\":\"doc\",\"version\":1,\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"I did some work here.\"}]}]},\"id\":\"100028\",\"issueId\":\"10002\",\"self\":\"https://your-domain.atlassian.net/rest/api/3/issue/10010/worklog/10000\",\"started\":\"2021-01-17T12:34:00.000+0000\",\"timeSpent\":\"3h 20m\",\"timeSpentSeconds\":12000,\"updateAuthor\":{\"accountId\":\"5b10a2844c20165700ede21g\",\"active\":false,\"displayName\":\"Mia Krystof\",\"self\":\"https://your-domain.atlassian.net/rest/api/3/user?accountId=5b10a2844c20165700ede21g\"},\"updated\":\"2021-01-18T23:45:00.000+0000\",\"visibility\":{\"identifier\":\"276f955c-63d7-42c8-9520-92d01dca0625\",\"type\":\"group\",\"value\":\"jira-developers\"}}],\"updated\":1,\"timetracking\":{\"originalEstimate\":\"10m\",\"originalEstimateSeconds\":600,\"remainingEstimate\":\"3m\",\"remainingEstimateSeconds\":200,\"timeSpent\":\"6m\",\"timeSpentSeconds\":400}},\"id\":\"10001\",\"key\":\"HSP-1\",\"self\":\"https://your-domain.atlassian.net/rest/agile/1.0/board/92/issue/10001\"}],\"maxResults\":50,\"startAt\":0,\"total\":1}",
+                "schema": {
+                  "$ref": "#/components/schemas/SearchResults"
+                }
+              }
+            },
+            "description": "Returns the requested issues, at the specified page of the results."
+          },
+          "400": {
+            "description": "Returned if the request is invalid."
+          },
+          "401": {
+            "description": "Returned if the user is not logged in."
+          },
+          "403": {
+            "description": "Returned if the user does not have a valid license."
+          },
+          "404": {
+            "description": "Returned if the board does not exist or the user does not have permission to view it."
+          },
+          "410": {
+            "description": "Returned if this operation has been removed for your site. The response body names the replacement operation in `replacement.path`, a path relative to the REST root."
+          }
+        },
+        "security": [
+          {
+            "basicAuth": []
+          },
+          {
+            "OAuth2": [
+              "read:board-scope:jira-software",
+              "read:issue-details:jira"
+            ]
+          }
+        ],
+        "summary": "Currently being removed. Get issues for board",
+        "tags": [
+          "Board"
+        ],
+        "x-atlassian-data-security-policy": [
+          {
+            "app-access-rule-exempt": false
+          }
+        ],
+        "x-atlassian-connect-scope": "READ"
+      }
+    },
+    "/rest/agile/1.0/sprint/{sprintId}/issue": {
+      "get": {
+        "deprecated": true,
+        "description": "**This operation is currently being removed.** It was deprecated in [CHANGE-3193](https://developer.atlassian.com/changelog/#CHANGE-3193) and stops working from 30 January 2027. Use [Get issues for sprint (enhanced)](https://developer.atlassian.com/cloud/jira/software/rest/api-group-sprint/#api-rest-software-1-0-sprint-sprintid-issue-get) (`GET /rest/software/{version}/sprint/{sprintId}/issue`) instead. The replacement uses token-based pagination (`nextPageToken`) rather than offset-based pagination (`startAt`).\n\nReturns all issues in a sprint, for a given sprint ID. This only includes issues that the user has permission to view. By default, the returned issues are ordered by rank.",
+        "operationId": "getIssuesForSprint",
+        "parameters": [
+          {
+            "description": "The ID of the sprint that contains the requested issues.",
+            "in": "path",
+            "name": "sprintId",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The starting index of the returned issues. Base index: 0. See the 'Pagination' section at the top of this page for more details.",
+            "in": "query",
+            "name": "startAt",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The maximum number of issues to return per page. See the 'Pagination' section at the top of this page for more details. Note, the total number of issues returned is limited by the property 'jira.search.views.default.max' in your Jira instance. If you exceed this limit, your results will be truncated.",
+            "in": "query",
+            "name": "maxResults",
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Filters results using a JQL query. If you define an order in your JQL query, it will override the default order of the returned issues.  \nNote that `username` and `userkey` can't be used as search terms for this parameter due to privacy reasons. Use `accountId` instead.",
+            "in": "query",
+            "name": "jql",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Specifies whether to validate the JQL query or not. Default: true.",
+            "in": "query",
+            "name": "validateQuery",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "The list of fields to return for each issue. By default, all navigable and Agile fields are returned.",
+            "in": "query",
+            "name": "fields",
+            "schema": {
+              "items": {
+                "additionalProperties": false,
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          {
+            "description": "A comma-separated list of the parameters to expand.",
+            "in": "query",
+            "name": "expand",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": "{\"expand\":\"\",\"fields\":{\"flagged\":true,\"sprint\":{\"id\":37,\"self\":\"https://your-domain.atlassian.net/rest/agile/1.0/sprint/13\",\"state\":\"future\",\"name\":\"sprint 2\",\"goal\":\"sprint 2 goal\"},\"closedSprints\":[{\"id\":37,\"self\":\"https://your-domain.atlassian.net/rest/agile/1.0/sprint/23\",\"state\":\"closed\",\"name\":\"sprint 1\",\"startDate\":\"2015-04-11T15:22:00.000+10:00\",\"endDate\":\"2015-04-20T01:22:00.000+10:00\",\"completeDate\":\"2015-04-20T11:04:00.000+10:00\",\"goal\":\"sprint 1 goal\"}],\"description\":\"example bug report\",\"project\":{\"avatarUrls\":{\"16x16\":\"https://your-domain.atlassian.net/secure/projectavatar?size=xsmall&pid=10000\",\"24x24\":\"https://your-domain.atlassian.net/secure/projectavatar?size=small&pid=10000\",\"32x32\":\"https://your-domain.atlassian.net/secure/projectavatar?size=medium&pid=10000\",\"48x48\":\"https://your-domain.atlassian.net/secure/projectavatar?size=large&pid=10000\"},\"id\":\"10000\",\"insight\":{\"lastIssueUpdateTime\":\"2021-04-22T05:37:05.000+0000\",\"totalIssueCount\":100},\"key\":\"EX\",\"name\":\"Example\",\"projectCategory\":{\"description\":\"First Project Category\",\"id\":\"10000\",\"name\":\"FIRST\",\"self\":\"https://your-domain.atlassian.net/rest/api/3/projectCategory/10000\"},\"self\":\"https://your-domain.atlassian.net/rest/api/3/project/EX\",\"simplified\":false,\"style\":\"classic\"},\"comment\":[{\"author\":{\"accountId\":\"5b10a2844c20165700ede21g\",\"active\":false,\"displayName\":\"Mia Krystof\",\"self\":\"https://your-domain.atlassian.net/rest/api/3/user?accountId=5b10a2844c20165700ede21g\"},\"body\":{\"type\":\"doc\",\"version\":1,\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"Lorem ipsum dolor sit amet, consectetur adipiscing elit. Pellentesque eget venenatis elit. Duis eu justo eget augue iaculis fermentum. Sed semper quam laoreet nisi egestas at posuere augue semper.\"}]}]},\"created\":\"2021-01-17T12:34:00.000+0000\",\"id\":\"10000\",\"self\":\"https://your-domain.atlassian.net/rest/api/3/issue/10010/comment/10000\",\"updateAuthor\":{\"accountId\":\"5b10a2844c20165700ede21g\",\"active\":false,\"displayName\":\"Mia Krystof\",\"self\":\"https://your-domain.atlassian.net/rest/api/3/user?accountId=5b10a2844c20165700ede21g\"},\"updated\":\"2021-01-18T23:45:00.000+0000\",\"visibility\":{\"identifier\":\"Administrators\",\"type\":\"role\",\"value\":\"Administrators\"}}],\"epic\":{\"id\":37,\"self\":\"https://your-domain.atlassian.net/rest/agile/1.0/epic/23\",\"name\":\"epic 1\",\"summary\":\"epic 1 summary\",\"color\":{\"key\":\"color_4\"},\"done\":true},\"worklog\":[{\"author\":{\"accountId\":\"5b10a2844c20165700ede21g\",\"active\":false,\"displayName\":\"Mia Krystof\",\"self\":\"https://your-domain.atlassian.net/rest/api/3/user?accountId=5b10a2844c20165700ede21g\"},\"comment\":{\"type\":\"doc\",\"version\":1,\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"I did some work here.\"}]}]},\"id\":\"100028\",\"issueId\":\"10002\",\"self\":\"https://your-domain.atlassian.net/rest/api/3/issue/10010/worklog/10000\",\"started\":\"2021-01-17T12:34:00.000+0000\",\"timeSpent\":\"3h 20m\",\"timeSpentSeconds\":12000,\"updateAuthor\":{\"accountId\":\"5b10a2844c20165700ede21g\",\"active\":false,\"displayName\":\"Mia Krystof\",\"self\":\"https://your-domain.atlassian.net/rest/api/3/user?accountId=5b10a2844c20165700ede21g\"},\"updated\":\"2021-01-18T23:45:00.000+0000\",\"visibility\":{\"identifier\":\"276f955c-63d7-42c8-9520-92d01dca0625\",\"type\":\"group\",\"value\":\"jira-developers\"}}],\"updated\":1,\"timetracking\":{\"originalEstimate\":\"10m\",\"originalEstimateSeconds\":600,\"remainingEstimate\":\"3m\",\"remainingEstimateSeconds\":200,\"timeSpent\":\"6m\",\"timeSpentSeconds\":400}},\"id\":\"10001\",\"key\":\"HSP-1\",\"self\":\"https://your-domain.atlassian.net/rest/agile/1.0/board/92/issue/10001\"}"
+              }
+            },
+            "description": "Returns the requested issues, at the specified page of the results."
+          },
+          "401": {
+            "description": "Returned if the user is not logged in."
+          },
+          "403": {
+            "description": "Returned if the user does not have a valid license."
+          },
+          "404": {
+            "description": "Returned if sprint does not exist or the user cannot view it."
+          },
+          "410": {
+            "description": "Returned if this operation has been removed for your site. The response body names the replacement operation in `replacement.path`, a path relative to the REST root."
+          }
+        },
+        "security": [
+          {
+            "basicAuth": []
+          },
+          {
+            "OAuth2": [
+              "read:sprint:jira-software",
+              "read:issue-details:jira",
+              "read:jql:jira"
+            ]
+          }
+        ],
+        "summary": "Currently being removed. Get issues for sprint",
+        "tags": [
+          "Sprint"
+        ],
+        "x-atlassian-data-security-policy": [
+          {
+            "app-access-rule-exempt": false
+          }
+        ],
+        "x-atlassian-connect-scope": "READ"
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "IssueBean": {
+        "additionalProperties": false,
+        "description": "Details about an issue.",
+        "properties": {
+          "changelog": {
+            "allOf": [
+              {
+                "additionalProperties": false,
+                "description": "A page of changelogs.",
+                "properties": {
+                  "histories": {
+                    "description": "The list of changelogs.",
+                    "items": {
+                      "additionalProperties": false,
+                      "description": "A log of changes made to issue fields. Changelogs related to workflow associations are currently being deprecated.",
+                      "properties": {
+                        "author": {
+                          "allOf": [
+                            {
+                              "additionalProperties": false,
+                              "description": "User details permitted by the user's Atlassian Account privacy settings. However, be aware of these exceptions:\n\n *  User record deleted from Atlassian: This occurs as the result of a right to be forgotten request. In this case, `displayName` provides an indication and other parameters have default values or are blank (for example, email is blank).\n *  User record corrupted: This occurs as a results of events such as a server import and can only happen to deleted users. In this case, `accountId` returns *unknown* and all other parameters have fallback values.\n *  User record unavailable: This usually occurs due to an internal service outage. In this case, all parameters have fallback values.",
+                              "properties": {
+                                "accountId": {
+                                  "description": "The account ID of the user, which uniquely identifies the user across all Atlassian products. For example, *5b10ac8d82e05b22cc7d4ef5*.",
+                                  "maxLength": 128,
+                                  "type": "string"
+                                },
+                                "accountType": {
+                                  "description": "The type of account represented by this user. This will be one of 'atlassian' (normal users), 'app' (application user) or 'customer' (Jira Service Desk customer user)",
+                                  "readOnly": true,
+                                  "type": "string"
+                                },
+                                "active": {
+                                  "description": "Whether the user is active.",
+                                  "readOnly": true,
+                                  "type": "boolean"
+                                },
+                                "avatarUrls": {
+                                  "allOf": [
+                                    {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "16x16": {
+                                          "description": "The URL of the item's 16x16 pixel avatar.",
+                                          "format": "uri",
+                                          "type": "string"
+                                        },
+                                        "24x24": {
+                                          "description": "The URL of the item's 24x24 pixel avatar.",
+                                          "format": "uri",
+                                          "type": "string"
+                                        },
+                                        "32x32": {
+                                          "description": "The URL of the item's 32x32 pixel avatar.",
+                                          "format": "uri",
+                                          "type": "string"
+                                        },
+                                        "48x48": {
+                                          "description": "The URL of the item's 48x48 pixel avatar.",
+                                          "format": "uri",
+                                          "type": "string"
+                                        }
+                                      },
+                                      "type": "object"
+                                    }
+                                  ],
+                                  "description": "The avatars of the user.",
+                                  "readOnly": true
+                                },
+                                "displayName": {
+                                  "description": "The display name of the user. Depending on the user’s privacy settings, this may return an alternative value.",
+                                  "readOnly": true,
+                                  "type": "string"
+                                },
+                                "emailAddress": {
+                                  "description": "The email address of the user. Depending on the user’s privacy settings, this may be returned as null.",
+                                  "readOnly": true,
+                                  "type": "string"
+                                },
+                                "key": {
+                                  "description": "This property is no longer available and will be removed from the documentation soon. See the [deprecation notice](https://developer.atlassian.com/cloud/jira/platform/deprecation-notice-user-privacy-api-migration-guide/) for details.",
+                                  "readOnly": true,
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "description": "This property is no longer available and will be removed from the documentation soon. See the [deprecation notice](https://developer.atlassian.com/cloud/jira/platform/deprecation-notice-user-privacy-api-migration-guide/) for details.",
+                                  "readOnly": true,
+                                  "type": "string"
+                                },
+                                "self": {
+                                  "description": "The URL of the user.",
+                                  "readOnly": true,
+                                  "type": "string"
+                                },
+                                "timeZone": {
+                                  "description": "The time zone specified in the user's profile. Depending on the user’s privacy settings, this may be returned as null.",
+                                  "readOnly": true,
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            }
+                          ],
+                          "description": "The user who made the change.",
+                          "readOnly": true
+                        },
+                        "created": {
+                          "description": "The date on which the change took place.",
+                          "format": "date-time",
+                          "readOnly": true,
+                          "type": "string"
+                        },
+                        "historyMetadata": {
+                          "allOf": [
+                            {
+                              "additionalProperties": true,
+                              "description": "Details of issue history metadata.",
+                              "properties": {
+                                "activityDescription": {
+                                  "description": "The activity described in the history record.",
+                                  "type": "string"
+                                },
+                                "activityDescriptionKey": {
+                                  "description": "The key of the activity described in the history record.",
+                                  "type": "string"
+                                },
+                                "actor": {
+                                  "allOf": [
+                                    {
+                                      "additionalProperties": true,
+                                      "description": "Details of user or system associated with a issue history metadata item.",
+                                      "properties": {
+                                        "avatarUrl": {
+                                          "description": "The URL to an avatar for the user or system associated with a history record.",
+                                          "type": "string"
+                                        },
+                                        "displayName": {
+                                          "description": "The display name of the user or system associated with a history record.",
+                                          "type": "string"
+                                        },
+                                        "displayNameKey": {
+                                          "description": "The key of the display name of the user or system associated with a history record.",
+                                          "type": "string"
+                                        },
+                                        "id": {
+                                          "description": "The ID of the user or system associated with a history record.",
+                                          "type": "string"
+                                        },
+                                        "type": {
+                                          "description": "The type of the user or system associated with a history record.",
+                                          "type": "string"
+                                        },
+                                        "url": {
+                                          "description": "The URL of the user or system associated with a history record.",
+                                          "type": "string"
+                                        }
+                                      },
+                                      "type": "object"
+                                    }
+                                  ],
+                                  "description": "Details of the user whose action created the history record."
+                                },
+                                "cause": {
+                                  "allOf": [
+                                    {
+                                      "additionalProperties": true,
+                                      "description": "Details of user or system associated with a issue history metadata item.",
+                                      "properties": {
+                                        "avatarUrl": {
+                                          "description": "The URL to an avatar for the user or system associated with a history record.",
+                                          "type": "string"
+                                        },
+                                        "displayName": {
+                                          "description": "The display name of the user or system associated with a history record.",
+                                          "type": "string"
+                                        },
+                                        "displayNameKey": {
+                                          "description": "The key of the display name of the user or system associated with a history record.",
+                                          "type": "string"
+                                        },
+                                        "id": {
+                                          "description": "The ID of the user or system associated with a history record.",
+                                          "type": "string"
+                                        },
+                                        "type": {
+                                          "description": "The type of the user or system associated with a history record.",
+                                          "type": "string"
+                                        },
+                                        "url": {
+                                          "description": "The URL of the user or system associated with a history record.",
+                                          "type": "string"
+                                        }
+                                      },
+                                      "type": "object"
+                                    }
+                                  ],
+                                  "description": "Details of the cause that triggered the creation the history record."
+                                },
+                                "description": {
+                                  "description": "The description of the history record.",
+                                  "type": "string"
+                                },
+                                "descriptionKey": {
+                                  "description": "The description key of the history record.",
+                                  "type": "string"
+                                },
+                                "emailDescription": {
+                                  "description": "The description of the email address associated the history record.",
+                                  "type": "string"
+                                },
+                                "emailDescriptionKey": {
+                                  "description": "The description key of the email address associated the history record.",
+                                  "type": "string"
+                                },
+                                "extraData": {
+                                  "additionalProperties": {
+                                    "type": "string"
+                                  },
+                                  "description": "Additional arbitrary information about the history record.",
+                                  "type": "object"
+                                },
+                                "generator": {
+                                  "allOf": [
+                                    {
+                                      "additionalProperties": true,
+                                      "description": "Details of user or system associated with a issue history metadata item.",
+                                      "properties": {
+                                        "avatarUrl": {
+                                          "description": "The URL to an avatar for the user or system associated with a history record.",
+                                          "type": "string"
+                                        },
+                                        "displayName": {
+                                          "description": "The display name of the user or system associated with a history record.",
+                                          "type": "string"
+                                        },
+                                        "displayNameKey": {
+                                          "description": "The key of the display name of the user or system associated with a history record.",
+                                          "type": "string"
+                                        },
+                                        "id": {
+                                          "description": "The ID of the user or system associated with a history record.",
+                                          "type": "string"
+                                        },
+                                        "type": {
+                                          "description": "The type of the user or system associated with a history record.",
+                                          "type": "string"
+                                        },
+                                        "url": {
+                                          "description": "The URL of the user or system associated with a history record.",
+                                          "type": "string"
+                                        }
+                                      },
+                                      "type": "object"
+                                    }
+                                  ],
+                                  "description": "Details of the system that generated the history record."
+                                },
+                                "type": {
+                                  "description": "The type of the history record.",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            }
+                          ],
+                          "description": "The history metadata associated with the changed.",
+                          "readOnly": true
+                        },
+                        "id": {
+                          "description": "The ID of the changelog.",
+                          "readOnly": true,
+                          "type": "string"
+                        },
+                        "items": {
+                          "description": "The list of items changed.",
+                          "items": {
+                            "additionalProperties": false,
+                            "description": "A change item.",
+                            "properties": {
+                              "field": {
+                                "description": "The name of the field changed.",
+                                "readOnly": true,
+                                "type": "string"
+                              },
+                              "fieldId": {
+                                "description": "The ID of the field changed.",
+                                "readOnly": true,
+                                "type": "string"
+                              },
+                              "fieldtype": {
+                                "description": "The type of the field changed.",
+                                "readOnly": true,
+                                "type": "string"
+                              },
+                              "from": {
+                                "description": "The details of the original value.",
+                                "readOnly": true,
+                                "type": "string"
+                              },
+                              "fromString": {
+                                "description": "The details of the original value as a string.",
+                                "readOnly": true,
+                                "type": "string"
+                              },
+                              "to": {
+                                "description": "The details of the new value.",
+                                "readOnly": true,
+                                "type": "string"
+                              },
+                              "toString": {
+                                "description": "The details of the new value as a string.",
+                                "readOnly": true,
+                                "type": "string"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "readOnly": true,
+                          "type": "array"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "readOnly": true,
+                    "type": "array"
+                  },
+                  "maxResults": {
+                    "description": "The maximum number of results that could be on the page.",
+                    "format": "int32",
+                    "readOnly": true,
+                    "type": "integer"
+                  },
+                  "startAt": {
+                    "description": "The index of the first item returned on the page.",
+                    "format": "int32",
+                    "readOnly": true,
+                    "type": "integer"
+                  },
+                  "total": {
+                    "description": "The number of results on the page.",
+                    "format": "int32",
+                    "readOnly": true,
+                    "type": "integer"
+                  }
+                },
+                "type": "object"
+              }
+            ],
+            "description": "Details of changelogs associated with the issue.",
+            "readOnly": true
+          },
+          "editmeta": {
+            "allOf": [
+              {
+                "description": "A list of editable field details.",
+                "properties": {
+                  "fields": {
+                    "additionalProperties": {
+                      "additionalProperties": false,
+                      "description": "The metadata describing an issue field.",
+                      "properties": {
+                        "allowedValues": {
+                          "description": "The list of values allowed in the field.",
+                          "items": {
+                            "readOnly": true
+                          },
+                          "readOnly": true,
+                          "type": "array"
+                        },
+                        "autoCompleteUrl": {
+                          "description": "The URL that can be used to automatically complete the field.",
+                          "readOnly": true,
+                          "type": "string"
+                        },
+                        "configuration": {
+                          "additionalProperties": {
+                            "readOnly": true
+                          },
+                          "description": "The configuration properties.",
+                          "readOnly": true,
+                          "type": "object"
+                        },
+                        "defaultValue": {
+                          "description": "The default value of the field.",
+                          "readOnly": true
+                        },
+                        "hasDefaultValue": {
+                          "description": "Whether the field has a default value.",
+                          "readOnly": true,
+                          "type": "boolean"
+                        },
+                        "key": {
+                          "description": "The key of the field.",
+                          "readOnly": true,
+                          "type": "string"
+                        },
+                        "name": {
+                          "description": "The name of the field.",
+                          "readOnly": true,
+                          "type": "string"
+                        },
+                        "operations": {
+                          "description": "The list of operations that can be performed on the field.",
+                          "items": {
+                            "readOnly": true,
+                            "type": "string"
+                          },
+                          "readOnly": true,
+                          "type": "array"
+                        },
+                        "required": {
+                          "description": "Whether the field is required.",
+                          "readOnly": true,
+                          "type": "boolean"
+                        },
+                        "schema": {
+                          "allOf": [
+                            {
+                              "additionalProperties": false,
+                              "description": "The schema of a field.",
+                              "properties": {
+                                "configuration": {
+                                  "additionalProperties": {
+                                    "readOnly": true
+                                  },
+                                  "description": "If the field is a custom field, the configuration of the field.",
+                                  "readOnly": true,
+                                  "type": "object"
+                                },
+                                "custom": {
+                                  "description": "If the field is a custom field, the URI of the field.",
+                                  "readOnly": true,
+                                  "type": "string"
+                                },
+                                "customId": {
+                                  "description": "If the field is a custom field, the custom ID of the field.",
+                                  "format": "int64",
+                                  "readOnly": true,
+                                  "type": "integer"
+                                },
+                                "items": {
+                                  "description": "When the data type is an array, the name of the field items within the array.",
+                                  "readOnly": true,
+                                  "type": "string"
+                                },
+                                "system": {
+                                  "description": "If the field is a system field, the name of the field.",
+                                  "readOnly": true,
+                                  "type": "string"
+                                },
+                                "type": {
+                                  "description": "The data type of the field.",
+                                  "readOnly": true,
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "type"
+                              ],
+                              "type": "object"
+                            }
+                          ],
+                          "description": "The data type of the field.",
+                          "readOnly": true
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "name",
+                        "operations",
+                        "required",
+                        "schema"
+                      ],
+                      "type": "object",
+                      "xml": {
+                        "name": "availableField"
+                      }
+                    },
+                    "readOnly": true,
+                    "type": "object"
+                  }
+                },
+                "type": "object"
+              }
+            ],
+            "description": "The metadata for the fields on the issue that can be amended.",
+            "readOnly": true
+          },
+          "expand": {
+            "description": "Expand options that include additional issue details in the response.",
+            "readOnly": true,
+            "type": "string",
+            "xml": {
+              "attribute": true
+            }
+          },
+          "fields": {
+            "additionalProperties": {},
+            "type": "object"
+          },
+          "fieldsToInclude": {
+            "additionalProperties": false,
+            "properties": {
+              "actuallyIncluded": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "uniqueItems": true
+              },
+              "excluded": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "uniqueItems": true
+              },
+              "included": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "uniqueItems": true
+              }
+            },
+            "type": "object"
+          },
+          "id": {
+            "description": "The ID of the issue.",
+            "readOnly": true,
+            "type": "string"
+          },
+          "key": {
+            "description": "The key of the issue.",
+            "readOnly": true,
+            "type": "string"
+          },
+          "names": {
+            "additionalProperties": {
+              "readOnly": true,
+              "type": "string"
+            },
+            "description": "The ID and name of each field present on the issue.",
+            "readOnly": true,
+            "type": "object"
+          },
+          "operations": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Operations"
+              }
+            ],
+            "description": "The operations that can be performed on the issue.",
+            "readOnly": true
+          },
+          "properties": {
+            "additionalProperties": {
+              "readOnly": true
+            },
+            "description": "Details of the issue properties identified in the request.",
+            "readOnly": true,
+            "type": "object"
+          },
+          "renderedFields": {
+            "additionalProperties": {
+              "readOnly": true
+            },
+            "description": "The rendered value of each field present on the issue.",
+            "readOnly": true,
+            "type": "object"
+          },
+          "schema": {
+            "additionalProperties": {
+              "additionalProperties": false,
+              "description": "The schema of a field.",
+              "properties": {
+                "configuration": {
+                  "additionalProperties": {
+                    "readOnly": true
+                  },
+                  "description": "If the field is a custom field, the configuration of the field.",
+                  "readOnly": true,
+                  "type": "object"
+                },
+                "custom": {
+                  "description": "If the field is a custom field, the URI of the field.",
+                  "readOnly": true,
+                  "type": "string"
+                },
+                "customId": {
+                  "description": "If the field is a custom field, the custom ID of the field.",
+                  "format": "int64",
+                  "readOnly": true,
+                  "type": "integer"
+                },
+                "items": {
+                  "description": "When the data type is an array, the name of the field items within the array.",
+                  "readOnly": true,
+                  "type": "string"
+                },
+                "system": {
+                  "description": "If the field is a system field, the name of the field.",
+                  "readOnly": true,
+                  "type": "string"
+                },
+                "type": {
+                  "description": "The data type of the field.",
+                  "readOnly": true,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type"
+              ],
+              "type": "object"
+            },
+            "description": "The schema describing each field present on the issue.",
+            "readOnly": true,
+            "type": "object"
+          },
+          "self": {
+            "description": "The URL of the issue details.",
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "transitions": {
+            "description": "The transitions that can be performed on the issue.",
+            "items": {
+              "additionalProperties": true,
+              "description": "Details of an issue transition.",
+              "properties": {
+                "expand": {
+                  "description": "Expand options that include additional transition details in the response.",
+                  "readOnly": true,
+                  "type": "string"
+                },
+                "fields": {
+                  "additionalProperties": {
+                    "additionalProperties": false,
+                    "description": "The metadata describing an issue field.",
+                    "properties": {
+                      "allowedValues": {
+                        "description": "The list of values allowed in the field.",
+                        "items": {
+                          "readOnly": true
+                        },
+                        "readOnly": true,
+                        "type": "array"
+                      },
+                      "autoCompleteUrl": {
+                        "description": "The URL that can be used to automatically complete the field.",
+                        "readOnly": true,
+                        "type": "string"
+                      },
+                      "configuration": {
+                        "additionalProperties": {
+                          "readOnly": true
+                        },
+                        "description": "The configuration properties.",
+                        "readOnly": true,
+                        "type": "object"
+                      },
+                      "defaultValue": {
+                        "description": "The default value of the field.",
+                        "readOnly": true
+                      },
+                      "hasDefaultValue": {
+                        "description": "Whether the field has a default value.",
+                        "readOnly": true,
+                        "type": "boolean"
+                      },
+                      "key": {
+                        "description": "The key of the field.",
+                        "readOnly": true,
+                        "type": "string"
+                      },
+                      "name": {
+                        "description": "The name of the field.",
+                        "readOnly": true,
+                        "type": "string"
+                      },
+                      "operations": {
+                        "description": "The list of operations that can be performed on the field.",
+                        "items": {
+                          "readOnly": true,
+                          "type": "string"
+                        },
+                        "readOnly": true,
+                        "type": "array"
+                      },
+                      "required": {
+                        "description": "Whether the field is required.",
+                        "readOnly": true,
+                        "type": "boolean"
+                      },
+                      "schema": {
+                        "allOf": [
+                          {
+                            "additionalProperties": false,
+                            "description": "The schema of a field.",
+                            "properties": {
+                              "configuration": {
+                                "additionalProperties": {
+                                  "readOnly": true
+                                },
+                                "description": "If the field is a custom field, the configuration of the field.",
+                                "readOnly": true,
+                                "type": "object"
+                              },
+                              "custom": {
+                                "description": "If the field is a custom field, the URI of the field.",
+                                "readOnly": true,
+                                "type": "string"
+                              },
+                              "customId": {
+                                "description": "If the field is a custom field, the custom ID of the field.",
+                                "format": "int64",
+                                "readOnly": true,
+                                "type": "integer"
+                              },
+                              "items": {
+                                "description": "When the data type is an array, the name of the field items within the array.",
+                                "readOnly": true,
+                                "type": "string"
+                              },
+                              "system": {
+                                "description": "If the field is a system field, the name of the field.",
+                                "readOnly": true,
+                                "type": "string"
+                              },
+                              "type": {
+                                "description": "The data type of the field.",
+                                "readOnly": true,
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "type"
+                            ],
+                            "type": "object"
+                          }
+                        ],
+                        "description": "The data type of the field.",
+                        "readOnly": true
+                      }
+                    },
+                    "required": [
+                      "key",
+                      "name",
+                      "operations",
+                      "required",
+                      "schema"
+                    ],
+                    "type": "object",
+                    "xml": {
+                      "name": "availableField"
+                    }
+                  },
+                  "description": "Details of the fields associated with the issue transition screen. Use this information to populate `fields` and `update` in a transition request.",
+                  "readOnly": true,
+                  "type": "object"
+                },
+                "hasScreen": {
+                  "description": "Whether there is a screen associated with the issue transition.",
+                  "readOnly": true,
+                  "type": "boolean"
+                },
+                "id": {
+                  "description": "The ID of the issue transition. Required when specifying a transition to undertake.",
+                  "type": "string"
+                },
+                "isAvailable": {
+                  "description": "Whether the transition is available to be performed.",
+                  "readOnly": true,
+                  "type": "boolean"
+                },
+                "isConditional": {
+                  "description": "Whether the issue has to meet criteria before the issue transition is applied.",
+                  "readOnly": true,
+                  "type": "boolean"
+                },
+                "isGlobal": {
+                  "description": "Whether the issue transition is global, that is, the transition is applied to issues regardless of their status.",
+                  "readOnly": true,
+                  "type": "boolean"
+                },
+                "isInitial": {
+                  "description": "Whether this is the initial issue transition for the workflow.",
+                  "readOnly": true,
+                  "type": "boolean"
+                },
+                "looped": {
+                  "type": "boolean"
+                },
+                "name": {
+                  "description": "The name of the issue transition.",
+                  "readOnly": true,
+                  "type": "string"
+                },
+                "to": {
+                  "allOf": [
+                    {
+                      "additionalProperties": true,
+                      "description": "A status.",
+                      "properties": {
+                        "description": {
+                          "description": "The description of the status.",
+                          "readOnly": true,
+                          "type": "string"
+                        },
+                        "iconUrl": {
+                          "description": "The URL of the icon used to represent the status.",
+                          "readOnly": true,
+                          "type": "string"
+                        },
+                        "id": {
+                          "description": "The ID of the status.",
+                          "readOnly": true,
+                          "type": "string"
+                        },
+                        "name": {
+                          "description": "The name of the status.",
+                          "readOnly": true,
+                          "type": "string"
+                        },
+                        "scope": {
+                          "allOf": [
+                            {
+                              "additionalProperties": true,
+                              "description": "The projects the item is associated with. Indicated for items associated with [next-gen projects](https://confluence.atlassian.com/x/loMyO).",
+                              "properties": {
+                                "project": {
+                                  "allOf": [
+                                    {
+                                      "additionalProperties": false,
+                                      "description": "Details about a project.",
+                                      "properties": {
+                                        "avatarUrls": {
+                                          "allOf": [
+                                            {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "16x16": {
+                                                  "description": "The URL of the item's 16x16 pixel avatar.",
+                                                  "format": "uri",
+                                                  "type": "string"
+                                                },
+                                                "24x24": {
+                                                  "description": "The URL of the item's 24x24 pixel avatar.",
+                                                  "format": "uri",
+                                                  "type": "string"
+                                                },
+                                                "32x32": {
+                                                  "description": "The URL of the item's 32x32 pixel avatar.",
+                                                  "format": "uri",
+                                                  "type": "string"
+                                                },
+                                                "48x48": {
+                                                  "description": "The URL of the item's 48x48 pixel avatar.",
+                                                  "format": "uri",
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "type": "object"
+                                            }
+                                          ],
+                                          "description": "The URLs of the project's avatars.",
+                                          "readOnly": true
+                                        },
+                                        "id": {
+                                          "description": "The ID of the project.",
+                                          "type": "string"
+                                        },
+                                        "key": {
+                                          "description": "The key of the project.",
+                                          "readOnly": true,
+                                          "type": "string"
+                                        },
+                                        "name": {
+                                          "description": "The name of the project.",
+                                          "readOnly": true,
+                                          "type": "string"
+                                        },
+                                        "projectCategory": {
+                                          "allOf": [
+                                            {
+                                              "additionalProperties": false,
+                                              "description": "A project category.",
+                                              "properties": {
+                                                "description": {
+                                                  "description": "The name of the project category.",
+                                                  "readOnly": true,
+                                                  "type": "string"
+                                                },
+                                                "id": {
+                                                  "description": "The ID of the project category.",
+                                                  "readOnly": true,
+                                                  "type": "string"
+                                                },
+                                                "name": {
+                                                  "description": "The description of the project category.",
+                                                  "readOnly": true,
+                                                  "type": "string"
+                                                },
+                                                "self": {
+                                                  "description": "The URL of the project category.",
+                                                  "readOnly": true,
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "type": "object"
+                                            }
+                                          ],
+                                          "description": "The category the project belongs to.",
+                                          "readOnly": true
+                                        },
+                                        "projectTypeKey": {
+                                          "description": "The [project type](https://confluence.atlassian.com/x/GwiiLQ#Jiraapplicationsoverview-Productfeaturesandprojecttypes) of the project.",
+                                          "enum": [
+                                            "software",
+                                            "service_desk",
+                                            "business"
+                                          ],
+                                          "readOnly": true,
+                                          "type": "string"
+                                        },
+                                        "self": {
+                                          "description": "The URL of the project details.",
+                                          "readOnly": true,
+                                          "type": "string"
+                                        },
+                                        "simplified": {
+                                          "description": "Whether or not the project is simplified.",
+                                          "readOnly": true,
+                                          "type": "boolean"
+                                        }
+                                      },
+                                      "type": "object"
+                                    }
+                                  ],
+                                  "description": "The project the item has scope in.",
+                                  "readOnly": true
+                                },
+                                "type": {
+                                  "description": "The type of scope.",
+                                  "enum": [
+                                    "PROJECT",
+                                    "TEMPLATE"
+                                  ],
+                                  "readOnly": true,
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            }
+                          ],
+                          "description": "The scope of the field.",
+                          "readOnly": true
+                        },
+                        "self": {
+                          "description": "The URL of the status.",
+                          "readOnly": true,
+                          "type": "string"
+                        },
+                        "statusCategory": {
+                          "allOf": [
+                            {
+                              "additionalProperties": true,
+                              "description": "A status category.",
+                              "properties": {
+                                "colorName": {
+                                  "description": "The name of the color used to represent the status category.",
+                                  "readOnly": true,
+                                  "type": "string"
+                                },
+                                "id": {
+                                  "description": "The ID of the status category.",
+                                  "format": "int64",
+                                  "readOnly": true,
+                                  "type": "integer"
+                                },
+                                "key": {
+                                  "description": "The key of the status category.",
+                                  "readOnly": true,
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "description": "The name of the status category.",
+                                  "readOnly": true,
+                                  "type": "string"
+                                },
+                                "self": {
+                                  "description": "The URL of the status category.",
+                                  "readOnly": true,
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            }
+                          ],
+                          "description": "The category assigned to the status.",
+                          "readOnly": true
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ],
+                  "description": "Details of the issue status after the transition.",
+                  "readOnly": true
+                }
+              },
+              "type": "object"
+            },
+            "readOnly": true,
+            "type": "array"
+          },
+          "versionedRepresentations": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "readOnly": true
+              },
+              "readOnly": true,
+              "type": "object"
+            },
+            "description": "The versions of each field on the issue.",
+            "readOnly": true,
+            "type": "object"
+          }
+        },
+        "type": "object",
+        "xml": {
+          "name": "issue"
+        }
+      },
+      "LinkGroup": {
+        "additionalProperties": false,
+        "description": "Details a link group, which defines issue operations.",
+        "properties": {
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/LinkGroup"
+            },
+            "type": "array"
+          },
+          "header": {
+            "additionalProperties": false,
+            "description": "Details about the operations available in this version.",
+            "properties": {
+              "href": {
+                "type": "string"
+              },
+              "iconClass": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "styleClass": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "weight": {
+                "format": "int32",
+                "type": "integer"
+              }
+            },
+            "type": "object",
+            "xml": {
+              "name": "link"
+            }
+          },
+          "id": {
+            "type": "string"
+          },
+          "links": {
+            "items": {
+              "additionalProperties": false,
+              "description": "Details about the operations available in this version.",
+              "properties": {
+                "href": {
+                  "type": "string"
+                },
+                "iconClass": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "styleClass": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "weight": {
+                  "format": "int32",
+                  "type": "integer"
+                }
+              },
+              "type": "object",
+              "xml": {
+                "name": "link"
+              }
+            },
+            "type": "array"
+          },
+          "styleClass": {
+            "type": "string"
+          },
+          "weight": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "Operations": {
+        "additionalProperties": true,
+        "description": "Details of the operations that can be performed on the issue.",
+        "properties": {
+          "linkGroups": {
+            "description": "Details of the link groups defining issue operations.",
+            "items": {
+              "$ref": "#/components/schemas/LinkGroup"
+            },
+            "readOnly": true,
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "SearchResults": {
+        "additionalProperties": false,
+        "description": "The result of a JQL search.",
+        "properties": {
+          "expand": {
+            "description": "Expand options that include additional search result details in the response.",
+            "readOnly": true,
+            "type": "string"
+          },
+          "issues": {
+            "description": "The list of issues found by the search.",
+            "items": {
+              "$ref": "#/components/schemas/IssueBean"
+            },
+            "readOnly": true,
+            "type": "array"
+          },
+          "maxResults": {
+            "description": "The maximum number of results that could be on the page.",
+            "format": "int32",
+            "readOnly": true,
+            "type": "integer"
+          },
+          "names": {
+            "additionalProperties": {
+              "readOnly": true,
+              "type": "string"
+            },
+            "description": "The ID and name of each field in the search results.",
+            "readOnly": true,
+            "type": "object"
+          },
+          "schema": {
+            "additionalProperties": {
+              "additionalProperties": false,
+              "description": "The schema of a field.",
+              "properties": {
+                "configuration": {
+                  "additionalProperties": {
+                    "readOnly": true
+                  },
+                  "description": "If the field is a custom field, the configuration of the field.",
+                  "readOnly": true,
+                  "type": "object"
+                },
+                "custom": {
+                  "description": "If the field is a custom field, the URI of the field.",
+                  "readOnly": true,
+                  "type": "string"
+                },
+                "customId": {
+                  "description": "If the field is a custom field, the custom ID of the field.",
+                  "format": "int64",
+                  "readOnly": true,
+                  "type": "integer"
+                },
+                "items": {
+                  "description": "When the data type is an array, the name of the field items within the array.",
+                  "readOnly": true,
+                  "type": "string"
+                },
+                "system": {
+                  "description": "If the field is a system field, the name of the field.",
+                  "readOnly": true,
+                  "type": "string"
+                },
+                "type": {
+                  "description": "The data type of the field.",
+                  "readOnly": true,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type"
+              ],
+              "type": "object"
+            },
+            "description": "The schema describing the field types in the search results.",
+            "readOnly": true,
+            "type": "object"
+          },
+          "startAt": {
+            "description": "The index of the first item returned on the page.",
+            "format": "int32",
+            "readOnly": true,
+            "type": "integer"
+          },
+          "total": {
+            "description": "The number of results on the page.",
+            "format": "int32",
+            "readOnly": true,
+            "type": "integer"
+          },
+          "warningMessages": {
+            "description": "Any warnings related to the JQL query.",
+            "items": {
+              "readOnly": true,
+              "type": "string"
+            },
+            "readOnly": true,
+            "type": "array"
+          }
+        },
+        "type": "object"
+      }
+    }
+  }
+}

@@ -1,57 +1,73 @@
 #!/usr/bin/env node
-// Download Atlassian's Jira Cloud v3 OpenAPI spec and keep only the operations in OPERATIONS.
+// Download Atlassian's Jira Cloud OpenAPI specs (platform v3 and Jira Software agile) and keep only the operations we use.
 import { writeFileSync } from 'node:fs';
 
-const URL_ = 'https://dac-static.atlassian.com/cloud/jira/platform/swagger-v3.v3.json';
-const OUT = new URL('../test/jira-openapi.json', import.meta.url);
-
-const OPERATIONS = [
-  ['get', '/rest/api/3/myself'],
-  ['get', '/rest/api/3/search/jql'],
-  ['get', '/rest/api/3/issue/{issueIdOrKey}'],
-  ['get', '/rest/api/3/issue/{issueIdOrKey}/transitions'],
-  ['post', '/rest/api/3/issue/{issueIdOrKey}/transitions'],
-  ['get', '/rest/api/3/issue/{issueIdOrKey}/comment'],
-  ['post', '/rest/api/3/issue/{issueIdOrKey}/comment'],
+const SPECS = [
+  {
+    url: 'https://dac-static.atlassian.com/cloud/jira/platform/swagger-v3.v3.json',
+    out: 'jira-openapi.json',
+    operations: [
+      ['get', '/rest/api/3/myself'],
+      ['get', '/rest/api/3/search/jql'],
+      ['get', '/rest/api/3/issue/{issueIdOrKey}'],
+      ['get', '/rest/api/3/issue/{issueIdOrKey}/transitions'],
+      ['post', '/rest/api/3/issue/{issueIdOrKey}/transitions'],
+      ['get', '/rest/api/3/issue/{issueIdOrKey}/comment'],
+      ['post', '/rest/api/3/issue/{issueIdOrKey}/comment'],
+    ],
+  },
+  {
+    url: 'https://dac-static.atlassian.com/cloud/jira/software/swagger.v3.json',
+    out: 'jira-agile-openapi.json',
+    operations: [
+      ['get', '/rest/agile/1.0/board'],
+      ['get', '/rest/agile/1.0/board/{boardId}/configuration'],
+      ['get', '/rest/agile/1.0/board/{boardId}/sprint'],
+      ['get', '/rest/agile/1.0/board/{boardId}/issue'],
+      ['get', '/rest/agile/1.0/sprint/{sprintId}/issue'],
+    ],
+  },
 ];
 
-const res = await fetch(URL_);
-if (!res.ok) throw new Error(`${URL_}: ${res.status}`);
-const spec = await res.json();
+for (const { url, out: file, operations } of SPECS) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`${url}: ${res.status}`);
+  const spec = await res.json();
 
-const paths = {};
-for (const [method, path] of OPERATIONS) {
-  const op = spec.paths[path]?.[method];
-  if (!op) throw new Error(`missing in spec: ${method} ${path}`);
-  paths[path] ??= {};
-  if (spec.paths[path].parameters) paths[path].parameters = spec.paths[path].parameters;
-  paths[path][method] = op;
-}
-
-const schemas = {};
-const seen = new Set();
-const visit = (node) => {
-  if (Array.isArray(node)) return node.forEach(visit);
-  if (!node || typeof node !== 'object') return;
-  for (const [k, v] of Object.entries(node)) {
-    if (k === '$ref' && typeof v === 'string') {
-      const m = v.match(/^#\/components\/schemas\/(.+)$/);
-      if (!m) throw new Error(`unsupported $ref ${v}`);
-      if (!seen.has(m[1])) {
-        seen.add(m[1]);
-        schemas[m[1]] = spec.components.schemas[m[1]];
-        visit(schemas[m[1]]);
-      }
-    } else visit(v);
+  const paths = {};
+  for (const [method, path] of operations) {
+    const op = spec.paths[path]?.[method];
+    if (!op) throw new Error(`missing in spec: ${method} ${path}`);
+    paths[path] ??= {};
+    if (spec.paths[path].parameters) paths[path].parameters = spec.paths[path].parameters;
+    paths[path][method] = op;
   }
-};
-visit(paths);
 
-const out = {
-  openapi: spec.openapi,
-  info: { title: spec.info.title, version: spec.info.version },
-  paths,
-  components: { schemas: Object.fromEntries(Object.entries(schemas).sort(([a], [b]) => a.localeCompare(b))) },
-};
-writeFileSync(OUT, JSON.stringify(out, null, 2) + '\n');
-console.log(`wrote test/jira-openapi.json (v${out.info.version}, ${Object.keys(schemas).length} schemas)`);
+  const schemas = {};
+  const seen = new Set();
+  const visit = (node) => {
+    if (Array.isArray(node)) return node.forEach(visit);
+    if (!node || typeof node !== 'object') return;
+    for (const [k, v] of Object.entries(node)) {
+      if (k === '$ref' && typeof v === 'string') {
+        const m = v.match(/^#\/components\/schemas\/(.+)$/);
+        if (!m) throw new Error(`unsupported $ref ${v}`);
+        if (!seen.has(m[1])) {
+          seen.add(m[1]);
+          schemas[m[1]] = spec.components.schemas[m[1]];
+          visit(schemas[m[1]]);
+        }
+      } else visit(v);
+    }
+  };
+  visit(paths);
+
+  const out = {
+    openapi: spec.openapi,
+    info: { title: spec.info.title, version: spec.info.version },
+    paths,
+    components: { schemas: Object.fromEntries(Object.entries(schemas).sort(([a], [b]) => a.localeCompare(b))) },
+  };
+  writeFileSync(new URL(`../test/${file}`, import.meta.url), JSON.stringify(out, null, 2) + '\n');
+  console.log(`wrote test/${file} (v${out.info.version}, ${Object.keys(schemas).length} schemas)`);
+}

@@ -3,7 +3,37 @@ import { readFileSync } from 'node:fs';
 import Ajv from 'ajv';
 import addFormats from 'ajv-formats';
 
-const spec = JSON.parse(readFileSync(new URL('./jira-openapi.json', import.meta.url), 'utf8'));
+const load = (f) => JSON.parse(readFileSync(new URL(f, import.meta.url), 'utf8'));
+// Two published specs: Jira platform v3 and Jira Software (agile). Their schema names don't clash, so merge them.
+const platform = load('./jira-openapi.json');
+const agile = load('./jira-agile-openapi.json');
+// Observed on a live site: board configuration's location carries key, id, self and name, which the spec forbids.
+delete agile.paths['/rest/agile/1.0/board/{boardId}/configuration'].get.responses[200].content['application/json'].schema.properties.location.additionalProperties;
+const spec = {
+  ...platform,
+  paths: { ...platform.paths, ...agile.paths },
+  components: { schemas: { ...platform.components.schemas, ...agile.components.schemas } },
+};
+
+// The agile spec publishes only an example, no schema, for these responses; describe them here from the docs.
+const SUPPLEMENT = {
+  'get /rest/agile/1.0/board/{boardId}/sprint': {
+    type: 'object',
+    required: ['values', 'isLast'],
+    properties: {
+      isLast: { type: 'boolean' },
+      values: {
+        type: 'array',
+        items: {
+          type: 'object',
+          required: ['id', 'name', 'state'],
+          properties: { id: { type: 'integer' }, name: { type: 'string' }, state: { enum: ['future', 'active', 'closed'] } },
+        },
+      },
+    },
+  },
+  'get /rest/agile/1.0/sprint/{sprintId}/issue': { $ref: 'spec#/components/schemas/SearchResults' },
+};
 
 const ajv = new Ajv({ strict: false, validateSchema: false, allErrors: true });
 addFormats(ajv);
@@ -34,9 +64,12 @@ export function validateResponse(method, pathTemplate, status, body) {
   if (!decl) {
     return status === 429 || status === 500 ? [] : [`status ${status} is not declared for ${method.toUpperCase()} ${pathTemplate}`];
   }
-  if (!decl.content?.['application/json']?.schema) return [];
+  const supplement = status === 200 ? SUPPLEMENT[`${method} ${pathTemplate}`] : undefined;
+  if (!supplement && !decl.content?.['application/json']?.schema) return [];
   if (status === 204 && (body === undefined || body === null)) return [];
-  const validate = compiled(pathTemplate, method, `responses/${status}/content/${esc('application/json')}/schema`);
+  const validate = supplement
+    ? (cache.get(`supp ${method} ${pathTemplate}`) ?? cache.set(`supp ${method} ${pathTemplate}`, ajv.compile(supplement)).get(`supp ${method} ${pathTemplate}`))
+    : compiled(pathTemplate, method, `responses/${status}/content/${esc('application/json')}/schema`);
   if (!validate) return [];
   if (!validate(body)) return fmt(validate.errors);
   return issueFieldErrors(body.issues ?? (pathTemplate.endsWith('{issueIdOrKey}') ? [body] : []));

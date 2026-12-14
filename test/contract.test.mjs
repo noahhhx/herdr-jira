@@ -9,12 +9,18 @@ import { validateRequest, validateResponse } from './validate.mjs';
 
 const LIVE = process.env.JIRA_LIVE === '1';
 const A = '/rest/api/3';
+const G = '/rest/agile/1.0';
 const T = {
   myself: `${A}/myself`,
   search: `${A}/search/jql`,
   issue: `${A}/issue/{issueIdOrKey}`,
   transitions: `${A}/issue/{issueIdOrKey}/transitions`,
   comment: `${A}/issue/{issueIdOrKey}/comment`,
+  boards: `${G}/board`,
+  boardConfig: `${G}/board/{boardId}/configuration`,
+  boardSprints: `${G}/board/{boardId}/sprint`,
+  boardIssues: `${G}/board/{boardId}/issue`,
+  sprintIssues: `${G}/sprint/{sprintId}/issue`,
 };
 const doc = (text) => ({ version: 1, type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] });
 
@@ -176,6 +182,92 @@ describe('jira contract', { skip: Boolean(target.skip) }, () => {
     await call('GET', T.issue, { path: issuePath(`${target.project}-999999`), expect: 404 });
   });
 
+  describe('agile boards', () => {
+    const boardsOf = async () => (await call('GET', T.boards, { query: { projectKeyOrId: target.project }, expect: 200 })).body.values;
+
+    it('board list is paged and filtered by project', async () => {
+      const { body } = await call('GET', T.boards, { query: { projectKeyOrId: target.project }, expect: 200 });
+      assert.equal(body.total >= body.values.length, true);
+      for (const b of body.values) assert.ok(b.id && b.name && b.type);
+      if (!LIVE) {
+        assert.deepEqual(body.values.map((b) => [b.id, b.name, b.type]), [[1, 'DEMO Scrum', 'scrum'], [2, 'DEMO Kanban', 'kanban']]);
+        const page = (await call('GET', T.boards, { query: { projectKeyOrId: 'DEMO', maxResults: '1', startAt: '1' }, expect: 200 })).body;
+        assert.deepEqual([page.values.length, page.isLast, page.total], [1, true, 2]);
+        const other = (await call('GET', T.boards, { query: { projectKeyOrId: 'NOPE' }, expect: 200 })).body;
+        assert.deepEqual(other.values, []);
+        const kanban = (await call('GET', T.boards, { query: { type: 'kanban' }, expect: 200 })).body;
+        assert.deepEqual(kanban.values.map((b) => b.id), [2]);
+      }
+    });
+
+    it('board configuration lists columns with status ids', async () => {
+      for (const b of await boardsOf()) {
+        const { body } = await call('GET', T.boardConfig, { path: `${G}/board/${b.id}/configuration`, expect: 200 });
+        assert.ok(Array.isArray(body.columnConfig.columns));
+        for (const c of body.columnConfig.columns) {
+          assert.ok(c.name);
+          for (const st of c.statuses) assert.match(st.id, /^\d+$/);
+        }
+      }
+      if (!LIVE) {
+        const { body } = await call('GET', T.boardConfig, { path: `${G}/board/1/configuration`, expect: 200 });
+        assert.deepEqual(body.columnConfig.columns.map((c) => [c.name, c.statuses.map((x) => x.id)]), [['To Do', ['10']], ['In Progress', ['20']], ['In Review', ['30']], ['Done', ['40']]]);
+      }
+    });
+
+    it('unknown board is 404', async () => {
+      await call('GET', T.boardConfig, { path: `${G}/board/999999/configuration`, expect: 404 });
+    });
+
+    it('sprints and their issues, kanban rejects sprints', async () => {
+      for (const b of await boardsOf()) {
+        const path = `${G}/board/${b.id}/sprint`;
+        if (b.type !== 'scrum') {
+          await call('GET', T.boardSprints, { path, expect: 400 });
+          continue;
+        }
+        const { body } = await call('GET', T.boardSprints, { path, query: { state: 'active,future' }, expect: 200 });
+        for (const sp of body.values) {
+          assert.ok(['active', 'future'].includes(sp.state));
+          const { body: page } = await call('GET', T.sprintIssues, { path: `${G}/sprint/${sp.id}/issue`, query: { fields: 'summary,status' }, expect: 200 });
+          assert.equal(page.total >= page.issues.length, true);
+          for (const i of page.issues) assert.ok(i.key && i.fields.status.id);
+        }
+      }
+      if (!LIVE) {
+        const { body } = await call('GET', T.boardSprints, { path: `${G}/board/1/sprint`, query: { state: 'active,future' }, expect: 200 });
+        assert.deepEqual(body.values.map((x) => [x.id, x.name, x.state]), [[1, 'Sprint 1', 'active'], [2, 'Sprint 2', 'future']]);
+        const active = (await call('GET', T.boardSprints, { path: `${G}/board/1/sprint`, query: { state: 'active' }, expect: 200 })).body;
+        assert.deepEqual(active.values.map((x) => x.id), [1]);
+        const issues = (await call('GET', T.sprintIssues, { path: `${G}/sprint/1/issue`, query: { fields: 'summary,status,assignee' }, expect: 200 })).body;
+        assert.deepEqual(issues.issues.map((i) => i.key), ['DEMO-1', 'DEMO-2', 'DEMO-3', 'DEMO-4', 'DEMO-5']);
+        assert.deepEqual(Object.keys(issues.issues[0].fields).sort(), ['assignee', 'status', 'summary']);
+        const paged = (await call('GET', T.sprintIssues, { path: `${G}/sprint/1/issue`, query: { maxResults: '2', startAt: '4' }, expect: 200 })).body;
+        assert.deepEqual([paged.issues.length, paged.total, paged.startAt], [1, 5, 4]);
+        await call('GET', T.sprintIssues, { path: `${G}/sprint/999/issue`, expect: 404 });
+      }
+    });
+
+    it('board issues page through every board issue', async () => {
+      const [b] = await boardsOf();
+      if (!b) return;
+      const path = `${G}/board/${b.id}/issue`;
+      const seen = [];
+      for (let startAt = 0; ; ) {
+        const { body } = await call('GET', T.boardIssues, { path, query: { startAt: String(startAt), maxResults: '3', fields: 'status' }, expect: 200 });
+        seen.push(...body.issues.map((i) => i.key));
+        startAt += body.issues.length;
+        if (!body.issues.length || startAt >= body.total) break;
+      }
+      assert.equal(new Set(seen).size, seen.length);
+      if (!LIVE && b.id === 1) assert.equal(seen.length, 7);
+    });
+
+    it('agile endpoints without credentials are 401', async () => {
+      await call('GET', T.boards, { auth: null, expect: 401 });
+    });
+  });
+
   describe('state changes (fake only)', { skip: fakeOnly }, () => {
     const trPath = issuePath('DEMO-3') + '/transitions';
 
@@ -192,6 +284,15 @@ describe('jira contract', { skip: Boolean(target.skip) }, () => {
       assert.equal(after.fields.status.name, 'In Progress');
       assert.ok((await searchAll('project = DEMO AND status = "In Progress"', 50)).keys.includes('DEMO-3'));
       assert.ok(!(await searchAll('project = DEMO AND status = "To Do"', 50)).keys.includes('DEMO-3'));
+    });
+
+    it('a transition moves the issue between board columns in sprint and board views', async () => {
+      const { body: tr } = await call('GET', T.transitions, { path: trPath, expect: 200 });
+      await call('POST', T.transitions, { path: trPath, body: { transition: { id: tr.transitions[0].id } }, expect: 204 });
+      const { body } = await call('GET', T.sprintIssues, { path: `${G}/sprint/1/issue`, query: { fields: 'status' }, expect: 200 });
+      assert.equal(body.issues.find((i) => i.key === 'DEMO-3').fields.status.id, '20');
+      const all = (await call('GET', T.boardIssues, { path: `${G}/board/2/issue`, query: { fields: 'status' }, expect: 200 })).body;
+      assert.equal(all.issues.find((i) => i.key === 'DEMO-3').fields.status.id, '20');
     });
 
     it('invalid transition id is 400 and changes nothing', async () => {

@@ -6,6 +6,7 @@ import { validateRequest, validateResponse } from './validate.mjs';
 
 const SEED = JSON.parse(readFileSync(new URL('./fixtures/seed.json', import.meta.url), 'utf8'));
 const API = '/rest/api/3';
+const AGILE = '/rest/agile/1.0';
 
 class HttpError extends Error {
   constructor(status, ...messages) {
@@ -206,8 +207,110 @@ export async function startFakeJira({ port = 0 } = {}) {
     throw bad('Invalid nextPageToken.');
   };
 
+  // ---- agile helpers ----
+  const findBoard = (id) => {
+    const b = /^\d+$/.test(id) && model.boards.find((x) => x.id === Number(id));
+    if (!b) throw new HttpError(404, 'Board does not exist or you do not have permission to see it.');
+    return b;
+  };
+  const findSprint = (id) => {
+    const s = /^\d+$/.test(id) && model.sprints.find((x) => x.id === Number(id));
+    if (!s) throw new HttpError(404, 'Sprint does not exist or you do not have permission to see it.');
+    return s;
+  };
+  const boardBody = (b) => ({
+    id: b.id,
+    self: `${base}${AGILE}/board/${b.id}`,
+    name: b.name,
+    type: b.type,
+    location: { projectId: Number(model.project.id), displayName: `${model.project.name} (${model.project.key})`, projectName: model.project.name, projectKey: model.project.key, projectTypeKey: model.project.projectTypeKey, name: `${model.project.name} (${model.project.key})` },
+  });
+  const pageOf = (q, all) => {
+    const startAt = intParam(q, 'startAt', 0, 0);
+    const maxResults = intParam(q, 'maxResults', 50, 1);
+    return { startAt, maxResults, total: all.length, slice: all.slice(startAt, startAt + maxResults), isLast: startAt + maxResults >= all.length };
+  };
+  const issuePage = (q, list) => {
+    const { startAt, maxResults, total, slice } = pageOf(q, sortIssues(list, []));
+    const wanted = [...(fieldList(q) ?? ['*navigable']), 'key']; // agile always returns key
+    return { status: 200, body: { expand: 'schema,names', startAt, maxResults, total, issues: slice.map((i) => renderIssue(i, wanted)) } };
+  };
+  const agileAnonymous = () => ({ status: 401, body: LOGIN_REQUIRED });
+
   // ---- routes ----
   const routes = [
+    {
+      method: 'GET',
+      template: `${AGILE}/board`,
+      anonymous: agileAnonymous,
+      handle: ({ q }) => {
+        const project = q.get('projectKeyOrId')?.toLowerCase();
+        let boards = model.boards;
+        if (project !== undefined && ![model.project.key, model.project.id].some((x) => x.toLowerCase() === project)) boards = [];
+        if (q.has('type')) boards = boards.filter((b) => q.get('type').split(',').includes(b.type));
+        const { startAt, maxResults, slice, isLast } = pageOf(q, boards);
+        return { status: 200, body: { maxResults, startAt, total: boards.length, isLast, values: slice.map(boardBody) } };
+      },
+    },
+    {
+      method: 'GET',
+      template: `${AGILE}/board/{boardId}/configuration`,
+      anonymous: agileAnonymous,
+      handle: ({ params }) => {
+        const b = findBoard(params.boardId);
+        return {
+          status: 200,
+          body: {
+            id: b.id,
+            name: b.name,
+            type: b.type,
+            self: `${base}${AGILE}/board/${b.id}/configuration`,
+            location: { type: 'project', key: model.project.key, id: model.project.id, self: `${base}/rest/api/2/project/${model.project.id}`, name: model.project.name },
+            filter: { id: '10000', self: `${base}${API}/filter/10000` },
+            subQuery: { query: 'fixVersion in unreleasedVersions() OR fixVersion is EMPTY' },
+            columnConfig: {
+              columns: b.columns.map((c) => ({ name: c.name, statuses: c.statuses.map((id) => ({ id, self: `${base}${API}/status/${id}` })) })),
+              constraintType: 'none',
+            },
+            ranking: { rankCustomFieldId: 10019 },
+          },
+        };
+      },
+    },
+    {
+      method: 'GET',
+      template: `${AGILE}/board/{boardId}/sprint`,
+      anonymous: agileAnonymous,
+      handle: ({ params, q }) => {
+        const b = findBoard(params.boardId);
+        if (b.type !== 'scrum') throw bad('The board does not support sprints');
+        const states = q.has('state') ? q.get('state').split(',') : null;
+        const sprints = model.sprints.filter((s) => s.boardId === b.id && (!states || states.includes(s.state)));
+        const { startAt, maxResults, slice, isLast } = pageOf(q, sprints);
+        const values = slice.map(({ id, name, state, startDate, endDate, boardId }) => ({
+          id, self: `${base}${AGILE}/sprint/${id}`, state, name, ...(startDate && { startDate }), ...(endDate && { endDate }), originBoardId: boardId,
+        }));
+        return { status: 200, body: { maxResults, startAt, isLast, values } };
+      },
+    },
+    {
+      method: 'GET',
+      template: `${AGILE}/board/{boardId}/issue`,
+      anonymous: agileAnonymous,
+      handle: ({ params, q }) => {
+        findBoard(params.boardId);
+        return issuePage(q, model.issues);
+      },
+    },
+    {
+      method: 'GET',
+      template: `${AGILE}/sprint/{sprintId}/issue`,
+      anonymous: agileAnonymous,
+      handle: ({ params, q }) => {
+        const s = findSprint(params.sprintId);
+        return issuePage(q, model.issues.filter((i) => i.sprint === s.id));
+      },
+    },
     {
       method: 'GET',
       template: `${API}/myself`,
