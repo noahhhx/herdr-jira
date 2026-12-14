@@ -4,11 +4,11 @@
 
 import { View, div } from "gpui-kit";
 import type { Color, Context, Element, FocusHandle, Point, Size } from "gpui-kit";
-import { Input, InputState, h_flex, v_flex } from "gpui-base";
+import { Input, InputState, Textarea, TextareaState, h_flex, v_flex } from "gpui-base";
 import { nextCommand } from "herdr";
 import { DEFAULT_CONFIG, loadConfig, loadCredentials, locateConfig, parseConfig, saveConfig } from "./config";
 import type { Config } from "./config";
-import { KNOWN_FIELDS, commentsOf, jiraFields, label, renderField } from "./fields";
+import { KNOWN_FIELDS, commentsOf, descriptionOf, jiraFields, label, renderField, textToAdf } from "./fields";
 import { JiraClient } from "./jira";
 import type { Board, Card, Column, Sprint } from "./jira";
 import { theme } from "./theme";
@@ -48,13 +48,24 @@ interface Detail {
   key: string;
   gen: number; // bumped by every open; a result for an older one is dropped
   view: DetailView;
+  editing: "description" | null; // which editor is open
+  pending: Mutation["kind"] | null; // the write in flight; controls are disabled meanwhile
+  error: string | null; // why the last write (or a label check) failed, shown in the overlay
 }
+
+// Every write the overlay can make; `mutate` maps each to its Jira call.
+type Mutation =
+  | { kind: "comment"; text: string }
+  | { kind: "description"; text: string }
+  | { kind: "addLabel"; label: string }
+  | { kind: "removeLabel"; label: string };
 
 // Where the detail overlay puts a configured field: the header, the footer, or (anything else) the body.
 const HEADER_FIELDS = new Set(["key", "summary", "issuetype", "status"]);
 const FOOTER_FIELDS = new Set(["created", "updated"]);
 const PERSON_FIELDS = new Set(["assignee", "reporter"]);
 const LONG_FIELDS = new Set(["description", "comment"]); // full-width sections below the property grid
+const EDITABLE_FIELDS = new Set(["labels", "description", "comment"]); // shown even when empty, so the first one can be added
 const PRIORITY_TONE: Record<string, "blocked" | "working" | "accent"> = { Highest: "blocked", High: "blocked", Medium: "working", Low: "accent", Lowest: "accent" };
 
 // A theme color at `alpha` opacity; theme colors are #rrggbb or #rrggbbaa.
@@ -76,6 +87,7 @@ const avatar = (name: string, size: number) => {
     .bg(tint(hue, 0.28)).text_color(t.foreground).child(initials(name));
 };
 
+const labelsOf = (card: Card): string[] => (Array.isArray(card.fields.labels) ? card.fields.labels.filter((l): l is string => typeof l === "string") : []);
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const chip = (id: string, label: string, active: boolean, onClick: (cx: Context) => void) => {
   const t = theme();
@@ -102,6 +114,9 @@ export default class Jira extends View {
   private detail: Detail | null = null; // the issue shown over the board
   private detailGen = 0;
   private detailFocus!: FocusHandle; // so Esc reaches the overlay
+  private commentInput!: TextareaState; // the overlay's retained text state: created in init, never in render
+  private descriptionInput!: TextareaState;
+  private labelInput!: InputState;
   private site = ""; // remembered board/sprint are per site, so the fake doesn't inherit real board ids
 
   private lastBoard = () => `jira.board@${this.site}`;
@@ -109,6 +124,10 @@ export default class Jira extends View {
 
   init(_props: unknown, cx: Context) {
     this.detailFocus = cx.focus_handle();
+    this.commentInput = TextareaState.new({ placeholder: "Add a comment…", rows: 3 });
+    this.descriptionInput = TextareaState.new({ placeholder: "Describe the issue…", rows: 8 });
+    this.labelInput = InputState.new({ placeholder: "add label" });
+    this.labelInput.on("submit", (_, cx) => this.addLabel(cx));
     this.credsInput = InputState.new({ placeholder: DEFAULT_CONFIG.credentials });
     this.fieldInput = { card: InputState.new({ placeholder: "customfield_10016" }), detail: InputState.new({ placeholder: "customfield_10016" }) };
     this.reload(cx);
@@ -253,7 +272,8 @@ export default class Jira extends View {
     const config = this.config;
     if (!client || !config || !this.ready()) return;
     const gen = ++this.detailGen;
-    this.detail = { key, gen, view: { kind: "loading" } };
+    this.detail = { key, gen, view: { kind: "loading" }, editing: null, pending: null, error: null };
+    for (const input of [this.commentInput, this.descriptionInput, this.labelInput]) input.set_value("");
     this.detailFocus.focus();
     cx.notify();
     cx.spawn(async (cx) => {
@@ -263,15 +283,88 @@ export default class Jira extends View {
       } catch (e) {
         view = { kind: "error", message: messageOf(e) };
       }
-      if (this.detail?.gen !== gen) return;
-      this.detail = { key, gen, view };
-      cx.notify();
+      this.patchDetail(cx, gen, { view });
     });
   }
 
   private closeDetail(cx: Context) {
     this.detail = null;
     cx.notify();
+  }
+
+  // Change the open detail, unless a newer one has replaced the one `gen` belongs to.
+  private patchDetail(cx: Context, gen: number, patch: Partial<Detail>) {
+    if (this.detail?.gen !== gen) return;
+    this.detail = { ...this.detail, ...patch };
+    cx.notify();
+  }
+
+  private send(key: string, m: Mutation): Promise<void> {
+    const client = this.client!;
+    switch (m.kind) {
+      case "comment": return client.addComment(key, textToAdf(m.text)!);
+      case "description": return client.editIssue(key, { fields: { description: textToAdf(m.text) } });
+      case "addLabel": return client.editIssue(key, { update: { labels: [{ add: m.label }] } });
+      case "removeLabel": return client.editIssue(key, { update: { labels: [{ remove: m.label }] } });
+    }
+  }
+
+  // Write to Jira, then show the result: refetch the issue for the overlay and the board's cards for their labels.
+  private mutate(cx: Context, m: Mutation) {
+    const d = this.detail;
+    const client = this.client;
+    const config = this.config;
+    if (!d || !client || !config || d.pending) return;
+    if (m.kind === "comment" && !textToAdf(m.text)) return;
+    const { key, gen } = d;
+    this.patchDetail(cx, gen, { pending: m.kind, error: null });
+    cx.spawn(async (cx) => {
+      try {
+        await this.send(key, m);
+        const s = this.ready();
+        const [card, cards] = await Promise.all([
+          client.issue(key, jiraFields(config.detail)),
+          s ? client.issues(s.board, s.sprint, jiraFields(config.card)).catch(() => null) : null,
+        ]);
+        const cur = this.ready();
+        if (cards && cur && s && cur.board.id === s.board.id && cur.sprint?.id === s.sprint?.id) this.set(cx, { ...cur, cards });
+        if (this.detail?.gen !== gen) return;
+        if (m.kind === "comment") this.commentInput.set_value("");
+        if (m.kind === "addLabel") this.labelInput.set_value("");
+        this.patchDetail(cx, gen, { view: { kind: "ready", card }, pending: null, editing: m.kind === "description" ? null : this.detail.editing });
+      } catch (e) {
+        this.patchDetail(cx, gen, { pending: null, error: messageOf(e) });
+      }
+    });
+  }
+
+  private addLabel(cx: Context) {
+    const d = this.detail;
+    const text = this.labelInput.value().trim();
+    if (!d || d.pending || !text) return;
+    if (/\s/.test(text)) {
+      this.patchDetail(cx, d.gen, { error: "A label can't contain spaces." });
+      return;
+    }
+    const have = d.view.kind === "ready" ? labelsOf(d.view.card) : [];
+    if (have.includes(text)) {
+      this.labelInput.set_value("");
+      this.patchDetail(cx, d.gen, { error: null });
+      return;
+    }
+    this.mutate(cx, { kind: "addLabel", label: text });
+  }
+
+  private editDescription(cx: Context, card: Card) {
+    if (!this.detail || this.detail.pending) return;
+    this.descriptionInput.set_value(descriptionOf(card));
+    this.patchDetail(cx, this.detail.gen, { editing: "description", error: null });
+    this.descriptionInput.focus();
+  }
+
+  private cancelEdit(cx: Context) {
+    if (this.detail) this.patchDetail(cx, this.detail.gen, { editing: null, error: null });
+    this.detailFocus.focus();
   }
 
   // One property's value: people get an avatar, priority a colored dot, labels chips.
@@ -286,16 +379,63 @@ export default class Jira extends View {
       const tone = t[PRIORITY_TONE[text] ?? "muted"];
       return h_flex().gap(8).items_center().child(div().size(8).flex_none().rounded_full().bg(tone)).child(div().text_color(t.foreground).child(text));
     }
-    if (id === "labels") {
-      return h_flex().gap(4).flex_wrap().children(text.split(", ").map((l) =>
-        div().px(8).py(2).rounded(4).bg(t.raised).border_1().border_color(t.border).text_size(12).text_color(t.foreground).child(l)));
-    }
     return div().text_color(t.foreground).child(text);
   }
 
-  // Comments oldest first; a line joins each avatar to the next, like a chat thread.
-  private commentThread(card: Card): Element {
+  // Label chips, each with a ✕ that removes it, then a compact input that adds one on Enter.
+  private labelsEditor(card: Card, d: Detail): Element {
     const t = theme();
+    const busy = d.pending !== null;
+    const chip = (l: string) => h_flex().gap(4).items_center().pl(8).pr(2).py(2).rounded(4).bg(t.raised).border_1().border_color(t.border)
+      .text_size(12).text_color(t.foreground)
+      .child(l)
+      .child(div().id(`label-rm-${l}`).size(16).flex_none().rounded(3).flex().items_center().justify_center().text_color(t.muted)
+        .when(busy, (e) => e.opacity(0.5))
+        .when(!busy, (e) => e.cursor_pointer().hover((h) => h.bg(t.hover).text_color(t.blocked)).on_click((_, cx) => this.mutate(cx, { kind: "removeLabel", label: l })))
+        .child("✕"));
+    return h_flex().gap(4).items_center().flex_wrap().children(labelsOf(card).map(chip))
+      .child(Input.new(this.labelInput).w(110).px(8).py(2).rounded(4).bg(t.input).border_1().border_color(t.border).text_size(12).text_color(t.foreground)
+        .when(busy, (e) => e.opacity(0.5)));
+  }
+
+  private actionButton(id: string, text: string, primary: boolean, busy: boolean, onClick: (cx: Context) => void): Element {
+    const t = theme();
+    const b = div().id(id).px(12).py(5).rounded(6).flex_none().font_medium().text_size(12)
+      .when(primary, (e) => e.bg(t.accent).text_color(t.accent_foreground))
+      .when(!primary, (e) => e.border_1().border_color(t.border).text_color(t.foreground))
+      .when(busy, (e) => e.opacity(0.5));
+    return (busy ? b : b.cursor_pointer().hover((h) => h.bg(primary ? t.solid : t.hover)).on_click((_, cx) => onClick(cx))).child(text);
+  }
+
+  private textArea(state: TextareaState, busy: boolean): Element {
+    const t = theme();
+    return Textarea.new(state).w_full().px(10).py(6).rounded(6).bg(t.input).border_1().border_color(t.border).text_color(t.foreground)
+      .when(busy, (e) => e.opacity(0.5));
+  }
+
+  // The description: paragraphs with an Edit button, or the editor with Save / Cancel.
+  private descriptionSection(card: Card, d: Detail, text: string): Element {
+    const t = theme();
+    const busy = d.pending !== null;
+    const editing = d.editing === "description";
+    const edit = div().id("description-edit").px(8).py(2).rounded(4).flex_none().text_size(12).font_medium().text_color(t.muted)
+      .when(busy, (e) => e.opacity(0.5))
+      .when(!busy, (e) => e.cursor_pointer().hover((h) => h.bg(t.hover).text_color(t.foreground)).on_click((_, cx) => this.editDescription(cx, card)))
+      .child("Edit");
+    return v_flex().gap(10)
+      .child(h_flex().gap(8).items_center().child(caption(label("description"))).when(!editing, (e) => e.child(edit)))
+      .child(editing
+        ? v_flex().gap(8).child(this.textArea(this.descriptionInput, busy))
+          .child(h_flex().gap(8).justify_end()
+            .child(this.actionButton("description-cancel", "Cancel", false, busy, (cx) => this.cancelEdit(cx)))
+            .child(this.actionButton("description-save", "Save", true, busy, (cx) => this.mutate(cx, { kind: "description", text: this.descriptionInput.value() }))))
+        : text ? paragraphs(text) : div().text_color(t.dim).child("No description"));
+  }
+
+  // Comments oldest first; a line joins each avatar to the next, like a chat thread.
+  private commentThread(card: Card, d: Detail): Element {
+    const t = theme();
+    const busy = d.pending !== null;
     const comments = commentsOf(card);
     return v_flex().gap(14)
       .child(h_flex().gap(8).items_center().child(caption("Comments"))
@@ -310,21 +450,27 @@ export default class Jira extends View {
               .child(div().font_semibold().text_color(t.foreground).child(c.author))
               .child(div().text_size(12).text_color(t.dim).child(c.created)))
             .child(paragraphs(c.body)));
-      })));
+      })))
+      .child(v_flex().gap(8)
+        .child(this.textArea(this.commentInput, busy))
+        .child(h_flex().justify_end().child(this.actionButton("comment-add", "Comment", true, busy, (cx) => this.mutate(cx, { kind: "comment", text: this.commentInput.value() })))));
   }
 
   // The scrolling middle: a two-column property grid, then the description and comments, with a rule between sections.
-  private detailBody(card: Card): Element {
+  private detailBody(card: Card, d: Detail): Element {
     const t = theme();
     const fields = this.config!.detail.filter((id) => !HEADER_FIELDS.has(id) && !FOOTER_FIELDS.has(id))
-      .map((id) => ({ id, text: renderField(id, card) })).filter((r) => r.text);
+      .map((id) => ({ id, text: renderField(id, card) })).filter((r) => r.text || EDITABLE_FIELDS.has(r.id));
     const props = fields.filter((r) => !LONG_FIELDS.has(r.id));
     const sections = [
       ...(props.length ? [h_flex().flex_wrap().gap_y(18).children(props.map((r) =>
-        v_flex().w("50%").pr(16).gap(6).child(caption(label(r.id))).child(this.detailValue(r.id, r.text))))] : []),
+        v_flex().w(r.id === "labels" ? "100%" : "50%").pr(16).gap(6).child(caption(label(r.id)))
+          .child(r.id === "labels" ? this.labelsEditor(card, d) : this.detailValue(r.id, r.text))))] : []),
       ...fields.filter((r) => LONG_FIELDS.has(r.id)).map((r) => r.id === "comment"
-        ? this.commentThread(card)
-        : v_flex().gap(10).child(caption(label(r.id))).child(paragraphs(r.text))),
+        ? this.commentThread(card, d)
+        : r.id === "description"
+          ? this.descriptionSection(card, d, r.text)
+          : v_flex().gap(10).child(caption(label(r.id))).child(paragraphs(r.text))),
     ];
     return v_flex().gap(20).children(sections.map((s, i) => (i ? s.pt(20).border_t_1().border_color(t.border) : s)));
   }
@@ -358,17 +504,18 @@ export default class Jira extends View {
       .child(div().text_size(20).line_height(1.35).font_semibold().text_color(t.foreground).child(card ? renderField("summary", card) : d.key));
     const body = v.kind === "loading" ? div().py(24).text_color(t.muted).child("Loading…")
       : v.kind === "error" ? div().px(12).py(8).rounded(6).border_1().border_color(t.blocked).bg(tint(t.blocked, 0.08)).text_color(t.blocked).child(v.message)
-      : this.detailBody(v.card);
+      : this.detailBody(v.card, d);
+    const failure = d.error ? div().px(12).py(8).rounded(6).border_1().border_color(t.blocked).bg(tint(t.blocked, 0.08)).text_color(t.blocked).child(d.error) : null;
     const footer = h_flex().flex_none().gap(16).items_center().px(24).py(10).border_t_1().border_color(t.border).bg(t.surface).text_size(12).text_color(t.dim)
       .child(div().flex_1().min_w_0().truncate().child(stamps.join("  ·  ")))
-      .child(div().flex_none().child("Esc to close"));
+      .child(d.pending ? div().flex_none().text_color(t.working).child("Saving…") : div().flex_none().child(d.editing ? "Esc to cancel" : "Esc to close"));
     const panel = v_flex().id("detail").track_focus(this.detailFocus).w("85%").max_w(720).max_h("85%").rounded(12).overflow_hidden()
       .bg(t.popover).border_1().border_color(t.border).shadow_lg().text_size(13)
-      .on_key_down((e, cx) => { if (e.key === "escape") this.closeDetail(cx); })
+      .on_key_down((e, cx) => { if (e.key === "escape") (d.editing ? this.cancelEdit(cx) : this.closeDetail(cx)); })
       .on_mouse_down("left", (_, cx) => cx.stop_propagation())
       .on_mouse_up("left", (_, cx) => cx.stop_propagation())
       .child(header)
-      .child(v_flex().id("detail-body").flex_1().min_h_0().overflow_y_scroll().px(24).py(20).child(body))
+      .child(v_flex().id("detail-body").flex_1().min_h_0().overflow_y_scroll().px(24).py(20).gap(12).when(!!failure && v.kind === "ready", (e) => e.child(failure!)).child(body))
       .child(footer);
     return div().id("detail-backdrop").absolute().inset(0).flex().items_center().justify_center().bg("#00000099")
       .on_mouse_down("left", (_, cx) => { cx.stop_propagation(); this.closeDetail(cx); })

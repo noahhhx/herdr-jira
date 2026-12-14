@@ -30,6 +30,17 @@ export interface Transition {
   toId: string;
 }
 
+// Atlassian Document Format, as far as we write it: a doc of paragraphs of text and hard breaks.
+export type Adf = {
+  version: 1;
+  type: "doc";
+  content: { type: "paragraph"; content: ({ type: "text"; text: string } | { type: "hardBreak" })[] }[];
+};
+export interface IssueEdit {
+  fields?: Record<string, unknown>;
+  update?: Record<string, unknown[]>;
+}
+
 export class JiraError extends Error {}
 
 type Json = any; // eslint-disable-line -- Jira's bodies are validated by the fields we read
@@ -60,7 +71,7 @@ export class JiraClient {
     }
   }
 
-  private async request(method: "GET" | "POST", path: string, query: Record<string, string> = {}, body?: unknown): Promise<Json> {
+  private async request(method: "GET" | "POST" | "PUT", path: string, query: Record<string, string> = {}, body?: unknown): Promise<Json> {
     this.authArgs ??= this.prepareAuth();
     const auth = await this.authArgs;
     const qs = Object.entries(query).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join("&");
@@ -140,6 +151,15 @@ export class JiraClient {
 
   async transition(key: string, transitionId: string): Promise<void> {
     await this.request("POST", `/rest/api/3/issue/${encodeURIComponent(key)}/transitions`, {}, { transition: { id: transitionId } });
+  }
+
+  async addComment(key: string, body: Adf): Promise<void> {
+    await this.request("POST", `/rest/api/3/issue/${encodeURIComponent(key)}/comment`, {}, { body });
+  }
+
+  // Jira answers 204 with no body.
+  async editIssue(key: string, edit: IssueEdit): Promise<void> {
+    await this.request("PUT", `/rest/api/3/issue/${encodeURIComponent(key)}`, {}, edit);
   }
 
   // Auth mode actually in use, for diagnostics.

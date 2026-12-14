@@ -319,6 +319,40 @@ describe('jira contract', { skip: Boolean(target.skip) }, () => {
       await call('POST', T.comment, { path, body: { body: 'plain string' }, expect: 400 });
     });
 
+    it('PUT issue edits the description', async () => {
+      const path = issuePath('DEMO-1');
+      const req = { fields: { description: doc('rewritten by the contract test') } };
+      assert.deepEqual(validateRequest('PUT', T.issue, req), []);
+      const { body: before } = await call('GET', T.issue, { path, query: { fields: 'description,updated' }, expect: 200 });
+      await call('PUT', T.issue, { path, body: req, expect: 204 });
+      const { body: after } = await call('GET', T.issue, { path, query: { fields: 'description,updated' }, expect: 200 });
+      assert.deepEqual(after.fields.description, req.fields.description);
+      assert.ok(after.fields.updated > before.fields.updated);
+    });
+
+    it('PUT issue adds and removes a label', async () => {
+      const path = issuePath('DEMO-3');
+      const labels = async () => (await call('GET', T.issue, { path, query: { fields: 'labels' }, expect: 200 })).body.fields.labels;
+      const start = await labels();
+      const add = { update: { labels: [{ add: 'fresh' }] } };
+      assert.deepEqual(validateRequest('PUT', T.issue, add), []);
+      await call('PUT', T.issue, { path, body: add, expect: 204 });
+      await call('PUT', T.issue, { path, body: add, expect: 204 }); // adding twice keeps one
+      assert.deepEqual(await labels(), [...start, 'fresh']);
+      await call('PUT', T.issue, { path, body: { update: { labels: [{ remove: 'fresh' }] } }, expect: 204 });
+      assert.deepEqual(await labels(), start);
+    });
+
+    it('PUT issue rejects a label with a space and changes nothing', async () => {
+      const path = issuePath('DEMO-3');
+      const before = (await call('GET', T.issue, { path, query: { fields: 'labels' }, expect: 200 })).body.fields.labels;
+      const r = await call('PUT', T.issue, { path, body: { update: { labels: [{ add: 'two words' }] } }, expect: 400 });
+      assert.ok(r.body.errors.labels);
+      await call('PUT', T.issue, { path, body: { fields: { labels: ['ok', 'not ok'] } }, expect: 400 });
+      const after = (await call('GET', T.issue, { path, query: { fields: 'labels' }, expect: 200 })).body.fields.labels;
+      assert.deepEqual(after, before);
+    });
+
     it('fault yields 429 then recovers', async () => {
       await control('/__fake/fault', { status: 429, count: 2 });
       const r = await call('GET', T.myself, { expect: 429 });

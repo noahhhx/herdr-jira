@@ -2,7 +2,7 @@
 // renderer. Ids not in the table (e.g. "customfield_10016") request that Jira
 // field and render generically.
 
-import type { Card } from "./jira";
+import type { Adf, Card } from "./jira";
 
 interface FieldDef {
   jiraField: string;
@@ -50,6 +50,23 @@ function adfText(n: AdfNode): string {
 }
 
 const renderDescription = (v: unknown) => (typeof v === "string" ? v : typeof v === "object" && v !== null ? adfText(v as AdfNode) : "");
+
+// The plain text of a card's description, for prefilling the editor.
+export const descriptionOf = (card: Card): string => renderDescription(card.fields.description);
+
+// Plain text to ADF: paragraphs split by a blank line, single newlines as hard breaks. Empty text is null (clears a description).
+export function textToAdf(text: string): Adf | null {
+  const paras = text.replace(/\r\n?/g, "\n").split(/\n[ \t]*\n\s*/).map((p) => p.replace(/^\n+|\s+$/g, "")).filter((p) => p.trim());
+  if (!paras.length) return null;
+  return {
+    version: 1,
+    type: "doc",
+    content: paras.map((p) => ({
+      type: "paragraph",
+      content: p.split("\n").flatMap((line, i) => [...(i ? [{ type: "hardBreak" as const }] : []), ...(line ? [{ type: "text" as const, text: line }] : [])]),
+    })),
+  };
+}
 
 // "2026-12-14T09:30:00.000+0000" to "2026-12-14 09:30"; anything else as given.
 const renderDate = (v: unknown) => {

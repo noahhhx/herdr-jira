@@ -348,6 +348,37 @@ export async function startFakeJira({ port = 0 } = {}) {
       handle: ({ params, q }) => ({ status: 200, body: renderIssue(findIssue(params.issueIdOrKey), fieldList(q) ?? ['*all']) }),
     },
     {
+      method: 'PUT',
+      template: `${API}/issue/{issueIdOrKey}`,
+      anonymous: () => { throw notFound(); },
+      handle: ({ params, json }) => {
+        const i = findIssue(params.issueIdOrKey);
+        const v = validateRequest('PUT', `${API}/issue/{issueIdOrKey}`, json);
+        if (v.length) throw bad(`Invalid request body: ${v.join('; ')}`);
+        const checkLabels = (labels) => {
+          const spaced = labels.find((l) => typeof l !== 'string' || /\s/.test(l));
+          if (spaced !== undefined) throw Object.assign(new HttpError(400), { errors: { labels: `The label '${spaced}' contains spaces, which Jira does not allow.` } });
+        };
+        // Validate everything before applying anything: Jira rejects the whole edit.
+        const { fields = {}, update = {} } = json;
+        if ('description' in fields && fields.description !== null && (fields.description?.type !== 'doc' || !Array.isArray(fields.description.content))) throw bad('Operation value must be an Atlassian Document');
+        if ('labels' in fields) checkLabels(fields.labels);
+        if ('summary' in fields && (typeof fields.summary !== 'string' || !fields.summary.trim())) throw bad('You must specify a summary of the issue.');
+        const ops = update.labels ?? [];
+        for (const op of ops) checkLabels([op.add ?? op.remove ?? ''].concat(op.set ?? []));
+        if ('description' in fields) i.description = fields.description;
+        if ('summary' in fields) i.summary = fields.summary;
+        if ('labels' in fields) i.labels = [...new Set(fields.labels)];
+        for (const op of ops) {
+          if (op.set) i.labels = [...new Set(op.set)];
+          else if (op.add !== undefined) i.labels = [...new Set([...i.labels, op.add])];
+          else if (op.remove !== undefined) i.labels = i.labels.filter((l) => l !== op.remove);
+        }
+        i.updated = now();
+        return { status: 204 };
+      },
+    },
+    {
       method: 'GET',
       template: `${API}/issue/{issueIdOrKey}/transitions`,
       anonymous: () => { throw notFound(); },
@@ -499,7 +530,7 @@ export async function startFakeJira({ port = 0 } = {}) {
           out = matched.anonymous();
         } else {
           let json;
-          if (req.method === 'POST') {
+          if (req.method === 'POST' || req.method === 'PUT') {
             try {
               json = raw ? JSON.parse(raw) : undefined;
             } catch {
@@ -515,7 +546,7 @@ export async function startFakeJira({ port = 0 } = {}) {
         console.error('fake-jira: internal error', e);
         return send(res, 500, errBody([String(e)]));
       }
-      out = { status: e.status, body: errBody(e.messages) };
+      out = { status: e.status, body: errBody(e.messages, e.errors) };
     }
 
     // Plain-text bodies (the 401) have no schema to check.
