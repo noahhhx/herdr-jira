@@ -51,6 +51,10 @@ describe('buildTask', () => {
       'Open a PR.',
     ].join('\n\n'));
   });
+  it('follows the order of the context', () => {
+    const task = agent.buildTask(card, SITE, ['description', 'status'], '', '');
+    assert.equal(task, 'Jira issue DEMO-7: Fix the login redirect\nLink: https://x.atlassian.net/browse/DEMO-7\n\nDescription:\nUsers land on /undefined after login.\n\nStatus: In Progress');
+  });
   it('skips what is empty or not selected', () => {
     const task = agent.buildTask(card, SITE, ['assignee', 'reporter', 'summary'], '', '  ');
     assert.equal(task, 'Jira issue DEMO-7: Fix the login redirect\nLink: https://x.atlassian.net/browse/DEMO-7\nAssignee: Unassigned');

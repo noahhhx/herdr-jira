@@ -14,21 +14,32 @@ export interface TrackedAgent {
 
 // The header carries these already; the long ones get their own block.
 const HEADER_FIELDS = new Set(["key", "summary"]);
-const BLOCK_FIELDS = new Set(["description", "comment"]);
 
-// The agent's first message: the prompt, the issue, the chosen fields, then the extra instructions. Empty parts are skipped.
+// The agent's first message: the prompt, the issue (its key, summary and link, then the chosen fields in the order given;
+// the description and comments are blocks of their own), then the extra instructions. Empty parts are skipped.
 export function buildTask(card: Card, site: string, context: readonly string[], prompt: string, extra: string): string {
-  const lines = context.filter((id) => !HEADER_FIELDS.has(id) && !BLOCK_FIELDS.has(id))
-    .map((id) => [label(id), renderField(id, card)]).filter(([, v]) => v).map(([l, v]) => `${l}: ${v}`);
-  const description = context.includes("description") ? descriptionOf(card).trim() : "";
-  const comments = context.includes("comment") ? commentsOf(card).map((c) => `- ${c.author} (${c.created}): ${c.body}`) : [];
-  return [
-    prompt.trim(),
-    [`Jira issue ${card.key}: ${renderField("summary", card)}`, `Link: ${site}/browse/${card.key}`, ...lines].join("\n"),
-    description && `Description:\n${description}`,
-    comments.length > 0 && `Comments:\n${comments.join("\n")}`,
-    extra.trim(),
-  ].filter(Boolean).join("\n\n");
+  const parts: string[] = [prompt.trim()];
+  let group = [`Jira issue ${card.key}: ${renderField("summary", card)}`, `Link: ${site}/browse/${card.key}`];
+  const flush = () => {
+    if (group.length > 0) parts.push(group.join("\n"));
+    group = [];
+  };
+  for (const id of context) {
+    if (HEADER_FIELDS.has(id)) continue;
+    if (id === "description") {
+      const description = descriptionOf(card).trim();
+      if (description) { flush(); parts.push(`Description:\n${description}`); }
+    } else if (id === "comment") {
+      const comments = commentsOf(card).map((c) => `- ${c.author} (${c.created}): ${c.body}`);
+      if (comments.length > 0) { flush(); parts.push(`Comments:\n${comments.join("\n")}`); }
+    } else {
+      const value = renderField(id, card);
+      if (value) group.push(`${label(id)}: ${value}`);
+    }
+  }
+  flush();
+  parts.push(extra.trim());
+  return parts.filter(Boolean).join("\n\n");
 }
 
 const URGENCY: (AgentStatus | null)[] = [null, "idle", "working", "done", "blocked"];
