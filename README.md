@@ -6,6 +6,7 @@ A bare board view: pick a board, pick a sprint, see its issues in the board's
 columns, and move an issue to another column by dragging its card, or to the neighbouring one with `‹` / `›`. `↻`
 reloads. Clicking a card opens an overlay with the issue's details; click outside it, `✕` or Esc closes it,
 and "Open in Jira" opens the issue in your browser. The last board and sprint are remembered.
+Right-click a card for a menu (open details, send to agent, show agent, open in Jira).
 Below the sprints, a filter row has one group of toggle chips per configured filter field (assignee by default):
 select values to show only matching cards, with `Clear` to reset. Columns then count `shown / total`.
 
@@ -21,7 +22,13 @@ writes an example; format under Testing). Optional
   "boards": [],
   "card": ["key", "summary", "assignee", "priority"],
   "detail": ["summary", "status", "assignee", "reporter", "priority", "issuetype", "labels", "created", "updated", "description", "comment"],
-  "filters": ["assignee"]
+  "filters": ["assignee"],
+  "agent": {
+    "command": ["pi"],
+    "prompt": "",
+    "folder": "~",
+    "context": ["issuetype", "status", "priority", "labels", "description", "comment"]
+  }
 }
 ```
 
@@ -37,15 +44,37 @@ writes an example; format under Testing). Optional
 - `filters`: the fields the board can be filtered by, in order, from the same ids (may be empty).
   Array fields such as `labels` offer one chip per element; cards with no value count as `None`.
 
+- `agent`: how "Send to agent" starts a coding agent (see below). `command` is the program and
+  its arguments (a non-empty list; the task is appended as the last argument, which `pi` and
+  `claude` take as the first message), `prompt` is text put before every task, `folder` is where the agent
+  starts until you pick another in the dialog (`~/` works), and `context` lists the issue fields that go
+  into the task, from the same ids as `card`.
+
 An invalid config shows the problem in the mod instead of the board.
 
 The ⚙ button (or `jira.settings`) opens a settings panel that edits this file:
 toggle boards, add, remove and reorder card, detail and filter fields (known ids or a custom
-one), and set the credentials path. Save writes the file in place and reloads;
+one), set the credentials path, and set the agent command, prompt, folder and context. Save writes the file in place and reloads;
 it refuses if the file changed on disk since the panel opened.
 
+## Send to agent
+
+"Send to agent…" (the card menu, or the button in the issue overlay) opens a dialog: pick an installed
+agent, a folder (typed, browsed, or one of the last five), which fields to include, and any extra
+instructions. "Start agent" then opens a new tab, named after the issue, in the Herdr space of that folder
+(a new space if there is none) and runs the agent there, in your interactive shell, with the issue as its first
+message: your prompt, the issue's key, summary and link, the chosen fields, the description and comments,
+then the extra instructions. The shell stays open when the agent exits. Your focus is not moved; a
+notification takes you to the agent.
+
+The terminal is labeled `herdr-jira.issue=KEY`, so while it is live the board shows its state
+(`working`, `blocked`, `done`, `idle`) as a badge on the card and in the overlay; clicking the badge focuses the agent.
+The last folder used per site is remembered.
+
 Commands (`herdr-app do ...`, or bind them in `keys.json`): `jira.reload`,
-`jira.settings`, `jira.open:KEY` (the issue overlay), `jira.move:KEY:next`, `jira.move:KEY:prev`,
+`jira.settings`, `jira.open:KEY` (the issue overlay), `jira.send:KEY` (the send dialog),
+`jira.send:KEY:now` (start the agent at once with the configured command, the remembered or configured folder,
+the configured context and no extra instructions), `jira.move:KEY:next`, `jira.move:KEY:prev`,
 `jira.filter:FIELD:VALUE` (toggle a filter chip) and `jira.filter` (clear filters).
 
 ## Develop
