@@ -1,0 +1,213 @@
+// Contract test for the Jira REST subset: runs against the fake by default, read-only against a real site with JIRA_LIVE=1.
+import { after, beforeEach, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { startFakeJira } from './fake-jira.mjs';
+import { validateRequest, validateResponse } from './validate.mjs';
+
+const LIVE = process.env.JIRA_LIVE === '1';
+const A = '/rest/api/3';
+const T = {
+  myself: `${A}/myself`,
+  search: `${A}/search/jql`,
+  issue: `${A}/issue/{issueIdOrKey}`,
+  transitions: `${A}/issue/{issueIdOrKey}/transitions`,
+  comment: `${A}/issue/{issueIdOrKey}/comment`,
+};
+const doc = (text) => ({ version: 1, type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] });
+
+function loadCredentials() {
+  const file = process.env.HERDR_JIRA_CREDENTIALS ?? join(homedir(), '.config/herdr-jira/credentials.json');
+  let st;
+  try {
+    st = statSync(file);
+  } catch {
+    return { skip: `no credentials file at ${file} (run scripts/creds-init)` };
+  }
+  if (st.mode & 0o077) throw new Error(`${file} is group/world-readable; run: chmod 600 ${file}`);
+  const c = JSON.parse(readFileSync(file, 'utf8'));
+  const project = process.env.JIRA_PROJECT ?? c.project;
+  for (const [k, v] of Object.entries({ site: c.site, email: c.email, token: c.token, project })) {
+    if (!v || /example|REPLACE/i.test(v)) return { skip: `credentials file has no real "${k}" yet` };
+  }
+  return { url: c.site.replace(/\/$/, ''), email: c.email, token: c.token, project };
+}
+
+let target;
+let fake;
+if (LIVE) target = loadCredentials();
+else {
+  fake = await startFakeJira();
+  target = { url: fake.url, email: 'fake@example.com', token: 'fake-token', project: 'DEMO' };
+  after(() => fake.close());
+}
+const fakeOnly = LIVE ? 'fake only' : undefined;
+
+const basic = (t = target) => 'Basic ' + Buffer.from(`${t.email}:${t.token}`).toString('base64');
+const control = (path, body) => fetch(target.url + path, { method: 'POST', body: JSON.stringify(body ?? {}) });
+
+async function call(method, template, { path = template, query, body, auth = basic(), expect } = {}) {
+  const qs = query ? '?' + new URLSearchParams(query) : '';
+  const res = await fetch(target.url + path + qs, {
+    method,
+    headers: { accept: 'application/json', ...(auth && { authorization: auth }), ...(body && { 'content-type': 'application/json' }) },
+    body: body && JSON.stringify(body),
+  });
+  const text = await res.text();
+  const json = text ? JSON.parse(text) : undefined;
+  if (expect !== undefined) assert.equal(res.status, expect, text);
+  assert.deepEqual(validateResponse(method, template, res.status, json), [], `${method} ${path} -> ${res.status} violates the spec`);
+  return { status: res.status, body: json, headers: res.headers };
+}
+
+const issuePath = (key) => `${A}/issue/${key}`;
+const jqlAll = () => `project = ${target.project}`;
+
+async function searchAll(jql, maxResults, fields = 'summary,status') {
+  const keys = [];
+  let pages = 0;
+  let token;
+  do {
+    const query = { jql, maxResults: String(maxResults), fields, ...(token && { nextPageToken: token }) };
+    const { body } = await call('GET', T.search, { query, expect: 200 });
+    pages++;
+    keys.push(...body.issues.map((i) => i.key));
+    token = body.nextPageToken;
+    assert.equal(body.isLast, !token);
+    assert.ok(pages < 1000);
+  } while (token);
+  return { keys, pages };
+}
+
+if (target.skip) it('live contract', { skip: target.skip }, () => {});
+
+describe('jira contract', { skip: Boolean(target.skip) }, () => {
+  beforeEach(async () => {
+    if (fake) await control('/__fake/reset');
+  });
+
+  it('GET myself returns the authenticated user', async () => {
+    const { body } = await call('GET', T.myself, { expect: 200 });
+    assert.ok(body.accountId);
+    if (!LIVE) assert.equal(body.emailAddress, 'fake@example.com');
+  });
+
+  it('rejects missing and wrong credentials with 401', async () => {
+    await call('GET', T.myself, { auth: null, expect: 401 });
+    await call('GET', T.search, { auth: basic({ ...target, token: 'wrong' }), query: { jql: jqlAll() }, expect: 401 });
+  });
+
+  it('search pages through every issue exactly once', async () => {
+    const { keys, pages } = await searchAll(jqlAll(), 3);
+    assert.equal(new Set(keys).size, keys.length);
+    const all = await searchAll(jqlAll(), 100);
+    assert.deepEqual([...keys].sort(), [...all.keys].sort());
+    if (!LIVE) {
+      assert.equal(keys.length, 7);
+      assert.equal(pages, 3);
+      assert.equal(all.pages, 1);
+    }
+  });
+
+  it('search honors fields and ORDER BY', async () => {
+    const { body } = await call('GET', T.search, { query: { jql: `${jqlAll()} ORDER BY key DESC`, fields: 'summary', maxResults: '2' }, expect: 200 });
+    for (const i of body.issues) assert.deepEqual(Object.keys(i.fields), ['summary']);
+    if (!LIVE) assert.deepEqual(body.issues.map((i) => i.key), ['DEMO-7', 'DEMO-6']);
+  });
+
+  it('bad or unbounded JQL is 400', async () => {
+    await call('GET', T.search, { expect: 400 });
+    await call('GET', T.search, { query: { jql: 'ORDER BY created DESC' }, expect: 400 });
+    await call('GET', T.search, { query: { jql: `${jqlAll()} AND nosuchfield = 1` }, expect: 400 });
+    await call('GET', T.search, { query: { jql: `${jqlAll()} AND ((` }, expect: 400 });
+  });
+
+  it('GET issue, transitions and comments for a real issue', async () => {
+    const { body: found } = await call('GET', T.search, { query: { jql: jqlAll(), maxResults: '1' }, expect: 200 });
+    if (!found.issues.length) return;
+    const key = found.issues[0].key;
+    const { body: issue } = await call('GET', T.issue, { path: issuePath(key), query: { fields: 'summary,status,assignee' }, expect: 200 });
+    assert.equal(issue.key, key);
+    assert.ok(issue.fields.status.name);
+    const { body: tr } = await call('GET', T.transitions, { path: `${issuePath(key)}/transitions`, expect: 200 });
+    assert.ok(Array.isArray(tr.transitions));
+    const { body: cm } = await call('GET', T.comment, { path: `${issuePath(key)}/comment`, expect: 200 });
+    assert.equal(cm.total, cm.comments.length);
+  });
+
+  it('unknown issue is 404', async () => {
+    await call('GET', T.issue, { path: issuePath(`${target.project}-999999`), expect: 404 });
+  });
+
+  describe('state changes (fake only)', { skip: fakeOnly }, () => {
+    const trPath = issuePath('DEMO-3') + '/transitions';
+
+    it('transition changes status on GET and in search', async () => {
+      const before = (await call('GET', T.issue, { path: issuePath('DEMO-3'), expect: 200 })).body;
+      assert.equal(before.fields.status.name, 'To Do');
+      const { body: tr } = await call('GET', T.transitions, { path: trPath, expect: 200 });
+      const start = tr.transitions.find((t) => t.to.name === 'In Progress');
+      assert.ok(start);
+      const req = { transition: { id: start.id } };
+      assert.deepEqual(validateRequest('POST', T.transitions, req), []);
+      await call('POST', T.transitions, { path: trPath, body: req, expect: 204 });
+      const after = (await call('GET', T.issue, { path: issuePath('DEMO-3'), expect: 200 })).body;
+      assert.equal(after.fields.status.name, 'In Progress');
+      assert.ok((await searchAll('project = DEMO AND status = "In Progress"', 50)).keys.includes('DEMO-3'));
+      assert.ok(!(await searchAll('project = DEMO AND status = "To Do"', 50)).keys.includes('DEMO-3'));
+    });
+
+    it('invalid transition id is 400 and changes nothing', async () => {
+      await call('POST', T.transitions, { path: trPath, body: { transition: { id: '999' } }, expect: 400 });
+      await call('POST', T.transitions, { path: trPath, body: { transition: { id: '31' } }, expect: 400 });
+      const issue = (await call('GET', T.issue, { path: issuePath('DEMO-3'), expect: 200 })).body;
+      assert.equal(issue.fields.status.name, 'To Do');
+    });
+
+    it('comment POST appears on GET with paging metadata', async () => {
+      const path = `${issuePath('DEMO-1')}/comment`;
+      const req = { body: doc('hello from the contract test') };
+      assert.deepEqual(validateRequest('POST', T.comment, req), []);
+      const { body: created } = await call('POST', T.comment, { path, body: req, expect: 201 });
+      const { body: page } = await call('GET', T.comment, { path, expect: 200 });
+      assert.equal(page.total, 3);
+      assert.equal(page.comments.at(-1).id, created.id);
+      assert.deepEqual(page.comments.at(-1).body, req.body);
+      const { body: second } = await call('GET', T.comment, { path, query: { startAt: '1', maxResults: '1' }, expect: 200 });
+      assert.equal(second.startAt, 1);
+      assert.equal(second.comments.length, 1);
+      assert.equal(second.total, 3);
+      await call('POST', T.comment, { path, body: { body: 'plain string' }, expect: 400 });
+    });
+
+    it('fault yields 429 then recovers', async () => {
+      await control('/__fake/fault', { status: 429, count: 2 });
+      const r = await call('GET', T.myself, { expect: 429 });
+      assert.ok(r.headers.get('retry-after'));
+      await call('GET', T.myself, { expect: 429 });
+      await call('GET', T.myself, { expect: 200 });
+    });
+
+    it('fault honors path and status', async () => {
+      await control('/__fake/fault', { status: 500, path: `${A}/search` });
+      await call('GET', T.myself, { expect: 200 });
+      await call('GET', T.search, { query: { jql: jqlAll() }, expect: 500 });
+      await call('GET', T.search, { query: { jql: jqlAll() }, expect: 200 });
+      await control('/__fake/fault', { status: 401 });
+      await call('GET', T.myself, { expect: 401 });
+    });
+
+    it('reset restores the seed and clears faults', async () => {
+      await call('POST', T.transitions, { path: trPath, body: { transition: { id: '11' } }, expect: 204 });
+      await call('POST', T.comment, { path: `${issuePath('DEMO-1')}/comment`, body: { body: doc('x') }, expect: 201 });
+      await control('/__fake/fault', { status: 500, count: 5 });
+      await control('/__fake/reset');
+      const issue = (await call('GET', T.issue, { path: issuePath('DEMO-3'), expect: 200 })).body;
+      assert.equal(issue.fields.status.name, 'To Do');
+      const { body: page } = await call('GET', T.comment, { path: `${issuePath('DEMO-1')}/comment`, expect: 200 });
+      assert.equal(page.total, 2);
+    });
+  });
+});

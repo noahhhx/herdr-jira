@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Create an example Jira credentials file (mode 0600) if absent; never overwrites, never prints the token.
+set -euo pipefail
+file="${HERDR_JIRA_CREDENTIALS:-$HOME/.config/herdr-jira/credentials.json}"
+
+if [[ -e "$file" ]]; then
+  echo "exists, left untouched: $file"
+else
+  mkdir -p "$(dirname "$file")"
+  (umask 077 && cat > "$file" <<'JSON'
+{
+  "site": "https://your-site.atlassian.net",
+  "email": "you@example.com",
+  "token": "REPLACE_WITH_API_TOKEN",
+  "project": "KEY"
+}
+JSON
+  )
+  chmod 600 "$file"
+  echo "created: $file"
+fi
+echo "edit it, then run: JIRA_LIVE=1 npm test"
+echo "API tokens: https://id.atlassian.com/manage-profile/security/api-tokens"

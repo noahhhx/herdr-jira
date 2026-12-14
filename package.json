@@ -5,7 +5,10 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.mjs",
+    "fake": "node test/fake-jira.mjs",
+    "spec:pull": "scripts/spec-pull"
   },
   "devDependencies": {
     "ajv": "8.20.0",

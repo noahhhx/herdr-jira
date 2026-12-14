@@ -13,5 +13,6 @@
 
   enterTest = ''
     npm run build
+    npm test
   '';
 }
