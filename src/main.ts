@@ -3,7 +3,7 @@
 // into dist/main.js and installs it as ~/.config/herdr-app/mods/jira.
 
 import { View, div } from "gpui-kit";
-import type { Context, Element } from "gpui-kit";
+import type { Context, Element, Point, Size } from "gpui-kit";
 import { Input, InputState, h_flex, v_flex } from "gpui-base";
 import { nextCommand } from "herdr";
 import { DEFAULT_CONFIG, loadConfig, loadCredentials, locateConfig, parseConfig, saveConfig } from "./config";
@@ -57,7 +57,7 @@ export default class Jira extends View {
   private fieldInput!: InputState;
   private client: JiraClient | null = null;
   private gen = 0; // bumped by every load; a result from an older one is dropped
-  private drag: { key: string; from: number; over: number } | null = null; // a card being dragged, and the column under the pointer
+  private drag: { key: string; from: number; over: number; grab: Point; size: Size; at: Point | null } | null = null; // a card being dragged, the column under the pointer, and the pointer in the root
   private site = ""; // remembered board/sprint are per site, so the fake doesn't inherit real board ids
 
   private lastBoard = () => `jira.board@${this.site}`;
@@ -288,7 +288,13 @@ export default class Jira extends View {
 
   render() {
     const t = theme();
-    const root = v_flex().id("jira").size_full().bg(t.surface).p(10).gap(8).text_size(13)
+    const root = v_flex().id("jira").size_full().bg(t.surface).p(10).gap(8).text_size(13).relative()
+      .on_mouse_move((e, cx) => {
+        const d = this.drag;
+        if (!d || (d.at?.x === e.local_position.x && d.at.y === e.local_position.y)) return;
+        this.drag = { ...d, at: e.local_position };
+        cx.notify();
+      })
       .on_mouse_up("left", (_, cx) => this.endDrag(cx))
       .on_hover((hovered, cx) => { if (!hovered) this.endDrag(cx); });
     if (this.settings) return this.settingsPanel(this.settings);
@@ -316,9 +322,15 @@ export default class Jira extends View {
       );
     }
     if (s.notice) root.child(div().text_color(t.blocked).child(s.notice));
-    return root.child(
+    root.child(
       h_flex().flex_1().min_h_0().gap(8).items_stretch().children(s.columns.map((col, i) => this.column(s, col, i))),
     );
+    const d = this.drag;
+    const lifted = d?.at && s.cards.find((c) => c.key === d.key);
+    if (d?.at && lifted) {
+      root.child(this.cardBody(lifted).absolute().left(d.at.x - d.grab.x).top(d.at.y - d.grab.y).w(d.size.width).shadow_lg().border_color(t.selected));
+    }
+    return root;
   }
 
   private endDrag(cx: Context) {
@@ -355,9 +367,15 @@ export default class Jira extends View {
       .child(v_flex().id(`col-${index}-cards`).flex_1().min_h_0().gap(6).overflow_y_scroll().children(cards.map((c) => this.card(s, c, index))));
   }
 
-  private card(s: Ready, card: Card, column: number): Element {
+  private cardBody(card: Card) {
     const t = theme();
     const lines = this.config!.card.map((id) => ({ id, text: renderField(id, card) })).filter((l) => l.text);
+    return v_flex().gap(2).p(8).rounded(6).bg(t.raised).border_1().border_color(t.border)
+      .children(lines.map((l) => div().text_color(l.id === "summary" ? t.foreground : t.muted).child(l.text)));
+  }
+
+  private card(s: Ready, card: Card, column: number): Element {
+    const t = theme();
     const arrow = (dir: "‹" | "›", step: 1 | -1) => {
       const enabled = column + step >= 0 && column + step < s.columns.length;
       return div().id(`mv-${card.key}-${dir}`).px(8).rounded(4).text_color(enabled ? t.foreground : t.dim)
@@ -365,14 +383,14 @@ export default class Jira extends View {
         .on_mouse_down("left", (_, cx) => cx.stop_propagation())
         .child(dir);
     };
-    return v_flex().id(`card-${card.key}`).gap(2).p(8).rounded(6).bg(t.raised).border_1().border_color(t.border)
-      .when(this.drag?.key === card.key, (e) => e.opacity(0.5))
+    return this.cardBody(card).id(`card-${card.key}`)
+      .when(this.drag?.key === card.key, (e) => e.opacity(0.25))
       .when(!!this.drag, (e) => e.cursor_grabbing()).when(!this.drag, (e) => e.cursor_grab())
-      .on_mouse_down("left", (_, cx) => {
-        this.drag = { key: card.key, from: column, over: column };
+      .on_mouse_down("left", (e, cx) => {
+        if (!e.local_position || !e.bounds) return;
+        this.drag = { key: card.key, from: column, over: column, grab: e.local_position, size: { width: e.bounds.width, height: e.bounds.height }, at: null };
         cx.notify();
       })
-      .children(lines.map((l) => div().text_color(l.id === "summary" ? t.foreground : t.muted).child(l.text)))
       .child(h_flex().justify_end().gap(4).child(arrow("‹", -1)).child(arrow("›", 1)));
   }
 }
