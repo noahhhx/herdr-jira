@@ -33,18 +33,20 @@ interface Draft {
   card: string[];
   detail: string[];
   filters: string[];
-  agent: AgentConfig;
+  command: string[]; // the agent's command as read; the input replaces it only when edited, so arguments containing spaces survive a save
+  context: string[];
   available: Board[]; // every board of the project, fetched on open, so boards outside the config can be picked
   boardsError: string | null; // why `available` couldn't be fetched
   error: string | null;
   saving: boolean;
 }
 
-type FieldList = "card" | "detail" | "filters";
+type FieldList = "card" | "detail" | "filters" | "context";
 const LISTS: [FieldList, string, string][] = [
   ["card", "Card fields", "Fields on each card, top to bottom."],
   ["detail", "Detail fields", "Rows in the issue detail view."],
   ["filters", "Board filters", "Fields you can filter the board by."],
+  ["context", "Agent context", "Fields of the issue put in the task sent to an agent, in this order. The dialog can untick them per task."],
 ];
 const CLICK_SLOP = 4; // px a press may move and still be a click
 
@@ -144,6 +146,9 @@ export default class Jira extends View {
   private commentInput!: TextareaState; // the overlay's retained text state: created in init, never in render
   private descriptionInput!: TextareaState;
   private labelInput!: InputState;
+  private commandInput!: InputState; // the settings panel's agent fields: retained, created in init
+  private promptInput!: TextareaState;
+  private agentFolderInput!: InputState;
   private menu: { key: string; at: Point | null } | null = null; // the card menu; `at` stays null until the root, which the pointer is measured against, sees the press
   private menuFocus!: FocusHandle; // so Esc reaches the menu
   private send: Send | null = null; // the dialog that starts an agent on an issue
@@ -171,7 +176,12 @@ export default class Jira extends View {
     this.labelInput = InputState.new({ placeholder: "add label" });
     this.labelInput.on("submit", (_, cx) => this.addLabel(cx));
     this.credsInput = InputState.new({ placeholder: DEFAULT_CONFIG.credentials });
-    this.fieldInput = { card: InputState.new({ placeholder: "customfield_10016" }), detail: InputState.new({ placeholder: "customfield_10016" }), filters: InputState.new({ placeholder: "customfield_10016" }) };
+    const fieldInput = () => InputState.new({ placeholder: "customfield_10016" });
+    this.fieldInput = { card: fieldInput(), detail: fieldInput(), filters: fieldInput(), context: fieldInput() };
+    this.commandInput = InputState.new({ placeholder: "pi" });
+    this.commandInput.on("change", (_, cx) => cx.notify()); // the pills show which agent the text names
+    this.promptInput = TextareaState.new({ placeholder: "Sent before the issue in every task", rows: 4 });
+    this.agentFolderInput = InputState.new({ placeholder: "~" });
     this.reload(cx);
     cx.spawn(async (cx) => {
       for (;;) {
@@ -274,8 +284,12 @@ export default class Jira extends View {
         error = messageOf(e);
       }
       this.credsInput.set_value(config.credentials);
+      this.commandInput.set_value(config.agent.command.join(" "));
+      this.promptInput.set_value(config.agent.prompt);
+      this.agentFolderInput.set_value(config.agent.folder);
+      this.refreshAgents(cx);
       for (const [list] of LISTS) this.fieldInput[list].set_value("");
-      this.settings = { boards: config.boards, card: config.card, detail: config.detail, filters: config.filters, agent: config.agent, available: [], boardsError: null, error, saving: false };
+      this.settings = { boards: config.boards, card: config.card, detail: config.detail, filters: config.filters, command: config.agent.command, context: config.agent.context, available: [], boardsError: null, error, saving: false };
       cx.notify();
       try {
         const creds = await loadCredentials(config);
@@ -295,13 +309,24 @@ export default class Jira extends View {
     this.draft(cx, { saving: true, error: null });
     cx.spawn(async (cx) => {
       try {
-        await saveConfig(snapshot, { credentials: this.credsInput.value().trim(), boards: d.boards, card: d.card, detail: d.detail, filters: d.filters, agent: d.agent });
+        await saveConfig(snapshot, { credentials: this.credsInput.value().trim(), boards: d.boards, card: d.card, detail: d.detail, filters: d.filters, agent: this.agentDraft(d) });
         if (g === this.settingsGen) this.closeSettings(cx);
         this.reload(cx);
       } catch (e) {
         this.draft(cx, { saving: false, error: messageOf(e) }, g);
       }
     });
+  }
+
+  // The agent config as edited: the command only changes when its text does.
+  private agentDraft(d: Draft): AgentConfig {
+    const text = this.commandInput.value().trim();
+    return {
+      command: text === d.command.join(" ") ? d.command : text.split(/\s+/).filter(Boolean),
+      prompt: this.promptInput.value().trim(),
+      folder: this.agentFolderInput.value().trim(),
+      context: d.context,
+    };
   }
 
   private closeSettings(cx: Context) {
@@ -767,7 +792,7 @@ export default class Jira extends View {
         .child(close))
       .child(div().text_color(t.muted).child(card ? renderField("summary", card) : "…"));
     const body = v_flex().gap(18)
-      .child(row("Agent", h_flex().gap(6).items_center().flex_wrap().children(options.map((o, i) =>
+      .child(row("Installed agents", h_flex().gap(6).items_center().flex_wrap().children(options.map((o, i) =>
         chip(`send-agent-${i}`, o.name, sameArgv(o.run, d.command), (cx) => this.patchSend(cx, d.gen, { command: o.run }))))))
       .child(row("Folder",
         h_flex().gap(8).items_center()
@@ -831,7 +856,7 @@ export default class Jira extends View {
         .child(h_flex().gap(2).flex_none()
           .child(icon(`up-${list}-${i}`, "↑", i > 0, false, (cx) => this.draft(cx, { [list]: move(i, -1) })))
           .child(icon(`down-${list}-${i}`, "↓", i < ids.length - 1, false, (cx) => this.draft(cx, { [list]: move(i, 1) })))
-          .child(icon(`rm-${list}-${i}`, "✕", list === "filters" || ids.length > 1, true, (cx) => this.draft(cx, { [list]: ids.filter((_, j) => j !== i) }))));
+          .child(icon(`rm-${list}-${i}`, "✕", list === "filters" || list === "context" || ids.length > 1, true, (cx) => this.draft(cx, { [list]: ids.filter((_, j) => j !== i) }))));
     const addable = KNOWN_FIELDS.filter((f) => !ids.includes(f));
     const pill = (f: string) =>
       div().id(`add-${list}-${f}`).px(8).py(3).rounded(12).flex_none().border_1().border_dashed().border_color(t.border)
@@ -839,7 +864,7 @@ export default class Jira extends View {
         .on_click((_, cx) => this.draft(cx, { [list]: [...ids, f] })).child(`+ ${label(f)}`);
     return this.section(title, desc,
       v_flex().w_full().border_1().border_color(t.border).rounded(8).overflow_hidden()
-        .children(ids.length ? ids.map(row) : [div().px(10).py(6).text_color(t.muted).child("No filters.")]),
+        .children(ids.length ? ids.map(row) : [div().px(10).py(6).text_color(t.muted).child("No fields.")]),
       v_flex().gap(8)
         .child(div().text_size(12).text_color(t.muted).child("Add field"))
         .when(addable.length > 0, (e) => e.child(h_flex().gap(6).items_center().flex_wrap().children(addable.map(pill))))
@@ -852,6 +877,22 @@ export default class Jira extends View {
   private textField(state: InputState): Element {
     const t = theme();
     return Input.new(state).px(10).py(6).rounded(6).bg(t.input).border_1().border_color(t.border).text_color(t.foreground);
+  }
+
+  // Which agent starts, what is put before every task, and where it starts by default.
+  private agentSection(d: Draft): Element {
+    const t = theme();
+    const typed = this.commandInput.value().trim().split(/\s+/).filter(Boolean);
+    const installed = this.agents.filter((a) => a.installed);
+    const pick = (cx: Context, run: string[]) => { this.commandInput.set_value(run.join(" ")); cx.notify(); };
+    const row = (title: string, ...body: Element[]) => v_flex().gap(6).child(div().text_size(12).text_color(t.muted).child(title)).children(body);
+    return this.section("Agent", "The agent \"Send to agent\" starts, and the defaults of its task.",
+      row("Installed agents", h_flex().gap(6).items_center().flex_wrap().children(installed.length
+        ? installed.map((a, i) => chip(`agent-pick-${i}`, a.name, sameArgv(a.run, typed), (cx) => pick(cx, a.run)))
+        : [div().text_color(t.muted).child("No installed agents found.")])),
+      row("Command, then arguments (the task is added as the last one)", this.textField(this.commandInput)),
+      row("Prompt (sent before the issue in every task)", this.textArea(this.promptInput, false)),
+      row("Default folder (used until you pick another in the dialog)", this.textField(this.agentFolderInput)));
   }
 
   // Edit the settings panel, as one card per config key.
@@ -888,7 +929,7 @@ export default class Jira extends View {
         .child(header)
         .when(!!d.error, (e) => e.child(note(d.error!)))
         .child(boards)
-        .children(LISTS.map(([list, title, desc]) => this.fieldSection(d, list, title, desc)))
+        .children(LISTS.flatMap(([list, title, desc]) => (list === "context" ? [this.agentSection(d), this.fieldSection(d, list, title, desc)] : [this.fieldSection(d, list, title, desc)])))
         .child(creds));
   }
 
