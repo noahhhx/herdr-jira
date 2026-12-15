@@ -2,6 +2,7 @@
 // parsed at the boundary into typed values. A dev.json next to the installed
 // main.js (written by `scripts/dev-load --fake`) is read instead when present.
 
+import { THEME_COLORS, type ThemeColor } from "./theme";
 import { appHome, exec, home, readTextFile, writeTextFile } from "herdr";
 
 // How "Send to agent" starts an agent: its argv (the task is appended as the last argument), text put before every task,
@@ -22,12 +23,22 @@ export interface SkillsConfig {
   default: string[];
 }
 
+// A color for a status: a Herdr theme name, "#rrggbb", or "none" for no color.
+export type ColorSpec = ThemeColor | `#${string}` | "none";
+
+// Colors for the column headers, card stripes and status pills: by Jira status category key, with per-status-name overrides.
+export interface ColorsConfig {
+  categories: Record<"new" | "indeterminate" | "done", ColorSpec>;
+  statuses: Record<string, ColorSpec>;
+}
+
 export interface Config {
   credentials: string;
   boards: number[];
   card: string[];
   detail: string[];
   filters: string[];
+  colors: ColorsConfig;
   agent: AgentConfig;
 }
 
@@ -44,6 +55,7 @@ export const DEFAULT_CONFIG: Config = {
   card: ["key", "summary", "assignee", "priority"],
   detail: ["summary", "status", "assignee", "reporter", "priority", "issuetype", "labels", "created", "updated", "description", "comment"],
   filters: ["assignee"],
+  colors: { categories: { new: "accent", indeterminate: "working", done: "ansi2" }, statuses: {} },
   agent: { command: ["pi"], prompt: "", folder: "~", context: ["issuetype", "status", "priority", "labels", "description", "comment"], skills: { global: ["~/.claude/skills", "~/.agents/skills"], local: [".claude/skills", ".agents/skills"], default: [] } },
 };
 
@@ -66,7 +78,7 @@ export function parseConfig(text: string | null, source: string): Config {
   if (text === null) return DEFAULT_CONFIG;
   const raw = parseJson(text, source);
   const unknown = Object.keys(raw).filter((k) => !Object.hasOwn(DEFAULT_CONFIG, k));
-  if (unknown.length) throw new ConfigError(`${source}: unknown key "${unknown[0]}" (expected credentials, boards, card, detail, filters, agent)`);
+  if (unknown.length) throw new ConfigError(`${source}: unknown key "${unknown[0]}" (expected credentials, boards, card, detail, filters, colors, agent)`);
   const credentials = raw.credentials ?? DEFAULT_CONFIG.credentials;
   if (typeof credentials !== "string" || !credentials) throw new ConfigError(`${source}: "credentials" must be a file path`);
   const boards = raw.boards ?? DEFAULT_CONFIG.boards;
@@ -77,7 +89,34 @@ export function parseConfig(text: string | null, source: string): Config {
   if (!Array.isArray(detail) || !detail.length || !detail.every((f) => typeof f === "string" && f)) throw new ConfigError(`${source}: "detail" must be a non-empty array of field ids`);
   const filters = raw.filters ?? DEFAULT_CONFIG.filters;
   if (!Array.isArray(filters) || !filters.every((f) => typeof f === "string" && f)) throw new ConfigError(`${source}: "filters" must be an array of field ids`);
-  return { credentials, boards: boards as number[], card: card as string[], detail: detail as string[], filters: filters as string[], agent: parseAgent(raw.agent, source) };
+  return { credentials, boards: boards as number[], card: card as string[], detail: detail as string[], filters: filters as string[], colors: parseColors(raw.colors, source), agent: parseAgent(raw.agent, source) };
+}
+
+function parseColor(v: unknown, key: string, source: string): ColorSpec {
+  if (typeof v === "string" && (v === "none" || (THEME_COLORS as readonly string[]).includes(v) || /^#[0-9a-fA-F]{6}$/.test(v))) return v as ColorSpec;
+  throw new ConfigError(`${source}: "${key}" must be a Herdr theme color name (such as accent or ansi2), "#rrggbb", or "none"`);
+}
+
+function parseColors(raw: unknown, source: string): ColorsConfig {
+  const d = DEFAULT_CONFIG.colors;
+  if (raw === undefined) return d;
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new ConfigError(`${source}: "colors" must be an object`);
+  const o = raw as Record<string, unknown>;
+  const unknown = Object.keys(o).filter((k) => !Object.hasOwn(d, k));
+  if (unknown.length) throw new ConfigError(`${source}: unknown key "colors.${unknown[0]}" (expected categories, statuses)`);
+  const objectOf = (k: string): Record<string, unknown> => {
+    const v = o[k] ?? {};
+    if (typeof v !== "object" || v === null || Array.isArray(v)) throw new ConfigError(`${source}: "colors.${k}" must be an object`);
+    return v as Record<string, unknown>;
+  };
+  const cats = objectOf("categories");
+  const badCat = Object.keys(cats).find((k) => !Object.hasOwn(d.categories, k));
+  if (badCat) throw new ConfigError(`${source}: unknown key "colors.categories.${badCat}" (expected new, indeterminate, done)`);
+  const categories = { ...d.categories };
+  for (const k of Object.keys(cats) as (keyof ColorsConfig["categories"])[]) categories[k] = parseColor(cats[k], `colors.categories.${k}`, source);
+  const statuses: Record<string, ColorSpec> = {};
+  for (const [name, v] of Object.entries(objectOf("statuses"))) statuses[name] = parseColor(v, `colors.statuses.${name}`, source);
+  return { categories, statuses };
 }
 
 function parseAgent(raw: unknown, source: string): AgentConfig {
@@ -135,7 +174,7 @@ export async function loadConfig(): Promise<LoadedConfig> {
 }
 
 export const serializeConfig = (c: Config): string =>
-  JSON.stringify({ credentials: c.credentials, boards: c.boards, card: c.card, detail: c.detail, filters: c.filters, agent: c.agent }, null, 2) + "\n";
+  JSON.stringify({ credentials: c.credentials, boards: c.boards, card: c.card, detail: c.detail, filters: c.filters, colors: c.colors, agent: c.agent }, null, 2) + "\n";
 
 // Validate by round-tripping through the parser, then write only if the file is still what we read.
 export async function saveConfig(loaded: { path: string; text: string | null }, next: Config): Promise<void> {

@@ -5,6 +5,10 @@ early previews; 0.1.0 will be the first polished one.
 
 ## Unreleased
 
+- Status colors: column headers get a dot and a tinted title, cards a stripe,
+  and the issue overlay's status pill matches, all in the color of the status.
+  Set them with `colors.categories` and `colors.statuses` in the config file
+  (theme names, `#rrggbb`, or `none`).
 - Pick skills in **Send to agent** (#4): the dialog lists the skills under
   `agent.skills.global` and, in the chosen folder, `agent.skills.local`, and
   adds the chosen ones (name and `SKILL.md` path) to the agent's first message.

@@ -5,11 +5,15 @@
 import type { Color } from "gpui-kit";
 import { theme as herdrTheme } from "herdr";
 
-type Ansi = `ansi${0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15}`;
-export type ThemeColor =
-  | "background" | "canvas" | "chrome" | "surface" | "popover" | "raised" | "hover"
-  | "selected" | "border" | "input" | "foreground" | "muted" | "dim" | "accent"
-  | "accent_foreground" | "solid" | "solid_foreground" | "selection" | "working"
-  | "blocked" | "done" | "idle" | "unknown" | Ansi;
+// Every theme color name, as a runtime list so config can validate against it.
+export const THEME_COLORS = [
+  "background", "canvas", "chrome", "surface", "popover", "raised", "hover",
+  "selected", "border", "input", "foreground", "muted", "dim", "accent",
+  "accent_foreground", "solid", "solid_foreground", "selection", "working",
+  "blocked", "done", "idle", "unknown",
+  "ansi0", "ansi1", "ansi2", "ansi3", "ansi4", "ansi5", "ansi6", "ansi7",
+  "ansi8", "ansi9", "ansi10", "ansi11", "ansi12", "ansi13", "ansi14", "ansi15",
+] as const;
+export type ThemeColor = (typeof THEME_COLORS)[number];
 
 export const theme = () => herdrTheme() as Record<ThemeColor, Color>;

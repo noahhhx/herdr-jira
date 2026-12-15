@@ -303,6 +303,51 @@ var launchArgs = (l) => [
   l.task
 ];
 
+// src/theme.ts
+import { theme as herdrTheme } from "herdr";
+var THEME_COLORS = [
+  "background",
+  "canvas",
+  "chrome",
+  "surface",
+  "popover",
+  "raised",
+  "hover",
+  "selected",
+  "border",
+  "input",
+  "foreground",
+  "muted",
+  "dim",
+  "accent",
+  "accent_foreground",
+  "solid",
+  "solid_foreground",
+  "selection",
+  "working",
+  "blocked",
+  "done",
+  "idle",
+  "unknown",
+  "ansi0",
+  "ansi1",
+  "ansi2",
+  "ansi3",
+  "ansi4",
+  "ansi5",
+  "ansi6",
+  "ansi7",
+  "ansi8",
+  "ansi9",
+  "ansi10",
+  "ansi11",
+  "ansi12",
+  "ansi13",
+  "ansi14",
+  "ansi15"
+];
+var theme = () => herdrTheme();
+
 // src/config.ts
 import { appHome, exec, home, readTextFile, writeTextFile } from "herdr";
 var DEFAULT_CONFIG = {
@@ -311,6 +356,7 @@ var DEFAULT_CONFIG = {
   card: ["key", "summary", "assignee", "priority"],
   detail: ["summary", "status", "assignee", "reporter", "priority", "issuetype", "labels", "created", "updated", "description", "comment"],
   filters: ["assignee"],
+  colors: { categories: { new: "accent", indeterminate: "working", done: "ansi2" }, statuses: {} },
   agent: { command: ["pi"], prompt: "", folder: "~", context: ["issuetype", "status", "priority", "labels", "description", "comment"], skills: { global: ["~/.claude/skills", "~/.agents/skills"], local: [".claude/skills", ".agents/skills"], default: [] } }
 };
 var ConfigError = class extends Error {
@@ -330,7 +376,7 @@ function parseConfig(text2, source) {
   if (text2 === null) return DEFAULT_CONFIG;
   const raw = parseJson(text2, source);
   const unknown = Object.keys(raw).filter((k) => !Object.hasOwn(DEFAULT_CONFIG, k));
-  if (unknown.length) throw new ConfigError(`${source}: unknown key "${unknown[0]}" (expected credentials, boards, card, detail, filters, agent)`);
+  if (unknown.length) throw new ConfigError(`${source}: unknown key "${unknown[0]}" (expected credentials, boards, card, detail, filters, colors, agent)`);
   const credentials = raw.credentials ?? DEFAULT_CONFIG.credentials;
   if (typeof credentials !== "string" || !credentials) throw new ConfigError(`${source}: "credentials" must be a file path`);
   const boards = raw.boards ?? DEFAULT_CONFIG.boards;
@@ -341,7 +387,32 @@ function parseConfig(text2, source) {
   if (!Array.isArray(detail) || !detail.length || !detail.every((f) => typeof f === "string" && f)) throw new ConfigError(`${source}: "detail" must be a non-empty array of field ids`);
   const filters = raw.filters ?? DEFAULT_CONFIG.filters;
   if (!Array.isArray(filters) || !filters.every((f) => typeof f === "string" && f)) throw new ConfigError(`${source}: "filters" must be an array of field ids`);
-  return { credentials, boards, card, detail, filters, agent: parseAgent(raw.agent, source) };
+  return { credentials, boards, card, detail, filters, colors: parseColors(raw.colors, source), agent: parseAgent(raw.agent, source) };
+}
+function parseColor(v, key, source) {
+  if (typeof v === "string" && (v === "none" || THEME_COLORS.includes(v) || /^#[0-9a-fA-F]{6}$/.test(v))) return v;
+  throw new ConfigError(`${source}: "${key}" must be a Herdr theme color name (such as accent or ansi2), "#rrggbb", or "none"`);
+}
+function parseColors(raw, source) {
+  const d = DEFAULT_CONFIG.colors;
+  if (raw === void 0) return d;
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new ConfigError(`${source}: "colors" must be an object`);
+  const o = raw;
+  const unknown = Object.keys(o).filter((k) => !Object.hasOwn(d, k));
+  if (unknown.length) throw new ConfigError(`${source}: unknown key "colors.${unknown[0]}" (expected categories, statuses)`);
+  const objectOf = (k) => {
+    const v = o[k] ?? {};
+    if (typeof v !== "object" || v === null || Array.isArray(v)) throw new ConfigError(`${source}: "colors.${k}" must be an object`);
+    return v;
+  };
+  const cats = objectOf("categories");
+  const badCat = Object.keys(cats).find((k) => !Object.hasOwn(d.categories, k));
+  if (badCat) throw new ConfigError(`${source}: unknown key "colors.categories.${badCat}" (expected new, indeterminate, done)`);
+  const categories = { ...d.categories };
+  for (const k of Object.keys(cats)) categories[k] = parseColor(cats[k], `colors.categories.${k}`, source);
+  const statuses = {};
+  for (const [name, v] of Object.entries(objectOf("statuses"))) statuses[name] = parseColor(v, `colors.statuses.${name}`, source);
+  return { categories, statuses };
 }
 function parseAgent(raw, source) {
   const d = DEFAULT_CONFIG.agent;
@@ -385,7 +456,7 @@ async function loadConfig() {
   const { path, text: text2 } = await locateConfig();
   return { config: parseConfig(text2, path), path, text: text2 };
 }
-var serializeConfig = (c) => JSON.stringify({ credentials: c.credentials, boards: c.boards, card: c.card, detail: c.detail, filters: c.filters, agent: c.agent }, null, 2) + "\n";
+var serializeConfig = (c) => JSON.stringify({ credentials: c.credentials, boards: c.boards, card: c.card, detail: c.detail, filters: c.filters, colors: c.colors, agent: c.agent }, null, 2) + "\n";
 async function saveConfig(loaded, next) {
   const text2 = serializeConfig(parseConfig(serializeConfig(next), loaded.path));
   try {
@@ -570,10 +641,6 @@ var JiraClient = class {
   }
 };
 
-// src/theme.ts
-import { theme as herdrTheme } from "herdr";
-var theme = () => herdrTheme();
-
 // src/main.ts
 var LISTS = [
   ["card", "Card fields", "Fields on each card, top to bottom."],
@@ -595,10 +662,15 @@ var EDITABLE_FIELDS = /* @__PURE__ */ new Set(["labels", "description", "comment
 var PRIORITY_TONE = { Highest: "blocked", High: "blocked", Medium: "working", Low: "accent", Lowest: "accent" };
 var tint = (c, alpha) => `${c.slice(0, 7)}${Math.round(alpha * 255).toString(16).padStart(2, "0")}`;
 var initials = (name) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("");
-var statusTone = (card) => {
-  const t = theme();
-  const category = card.fields.status?.statusCategory?.key;
-  return category === "done" ? t.done : category === "indeterminate" ? t.working : t.muted;
+var statusInfo = (card) => {
+  const status = card.fields.status;
+  return { name: status?.name ?? "", category: status?.statusCategory?.key ?? "new" };
+};
+var resolveColor = (colors, name, category) => {
+  const lc = name.toLowerCase();
+  const byName = Object.entries(colors.statuses).find(([n]) => n.toLowerCase() === lc)?.[1];
+  const spec = byName ?? colors.categories[category] ?? colors.categories.new;
+  return spec === "none" ? null : spec.startsWith("#") ? spec : theme()[spec];
 };
 var caption = (text2) => div().text_size(11).font_semibold().text_color(theme().dim).child(text2.toUpperCase());
 var paragraphs = (text2) => v_flex().gap(10).text_color(theme().foreground).line_height(1.6).children(text2.split(/\n{2,}/).map((p) => div().child(p)));
@@ -879,7 +951,7 @@ var Jira = class extends View {
     this.draft(cx, { saving: true, error: null });
     cx.spawn(async (cx2) => {
       try {
-        await saveConfig(snapshot, { credentials: this.credsInput.value().trim(), boards: d.boards, card: d.card, detail: d.detail, filters: d.filters, agent: this.agentDraft(d) });
+        await saveConfig(snapshot, { credentials: this.credsInput.value().trim(), boards: d.boards, card: d.card, detail: d.detail, filters: d.filters, colors: this.config.colors, agent: this.agentDraft(d) });
         if (g === this.settingsGen) this.closeSettings(cx2);
         this.reload(cx2);
       } catch (e) {
@@ -1330,7 +1402,7 @@ var Jira = class extends View {
     const field = (id) => card && this.config.detail.includes(id) ? renderField(id, card) : "";
     const type = field("issuetype");
     const status = field("status");
-    const tone = card ? statusTone(card) : t.muted;
+    const tone = card && resolveColor(this.config.colors, statusInfo(card).name, statusInfo(card).category) || t.muted;
     const stamps = [...FOOTER_FIELDS].map((id) => [label(id), field(id)]).filter(([, s]) => s).map(([l, s]) => `${l} ${s}`);
     const open = h_flex().id("detail-open").gap(6).items_center().px(10).py(5).rounded(6).flex_none().cursor_pointer().border_1().border_color(t.border).text_size(12).font_medium().text_color(t.foreground).hover((h) => h.bg(t.hover)).on_click((_, cx) => cx.open_url(`${this.site}/browse/${d.key}`)).child("Open in Jira").child(div().text_color(t.muted).child("\u2197"));
     const agent = tracked.get(d.key);
@@ -1720,7 +1792,21 @@ var Jira = class extends View {
       cx.notify();
       if (Math.hypot(e.position.x - d.press.x, e.position.y - d.press.y) < CLICK_SLOP) this.openDetail(cx, d.key);
       else if (d.from !== index) this.move(cx, d.key, index);
-    }).child(div().text_color(t.muted).font_semibold().child(`${col.name} \xB7 ${cards.length === all.length ? cards.length : `${cards.length} / ${all.length}`}`)).child(this.cardList(index, cards.map((c) => this.card(s, c, index, tracked.get(c.key)))));
+    }).child(this.header(s, col, index, cards.length, all.length)).child(this.cardList(index, cards.map((c) => this.card(s, c, index, tracked.get(c.key)))));
+  }
+  // A column takes the color of its first status. The board configuration lists status ids only, so the name and
+  // category come from a card in that status (else any card in the column); an empty column goes by position.
+  columnColor(s, col, index) {
+    const card = s.cards.find((c) => c.statusId === col.statusIds[0]) ?? s.cards.find((c) => col.statusIds.includes(c.statusId));
+    if (card) return resolveColor(this.config.colors, statusInfo(card).name, statusInfo(card).category);
+    return resolveColor(this.config.colors, "", index === 0 ? "new" : index === s.columns.length - 1 ? "done" : "indeterminate");
+  }
+  header(s, col, index, shown, total) {
+    const t = theme();
+    const count2 = shown === total ? `${shown}` : `${shown} / ${total}`;
+    const color = this.columnColor(s, col, index);
+    if (!color) return div().text_color(t.muted).font_semibold().child(`${col.name} \xB7 ${count2}`);
+    return h_flex().gap(6).items_center().child(div().size(8).flex_none().rounded_full().bg(color)).child(div().text_color(color).font_semibold().child(col.name)).child(div().text_color(t.dim).child(count2));
   }
   cardList(index, cards) {
     const t = theme();
@@ -1742,7 +1828,8 @@ var Jira = class extends View {
     const t = theme();
     const shown = card.dev ? card : { ...card, dev: this.devSummaries.get(card.id) };
     const lines = this.config.card.map((id) => ({ id, text: renderField(id, shown) })).filter((l) => l.text);
-    return v_flex().gap(2).p(8).rounded(6).bg(t.raised).border_1().border_color(t.border).children(lines.map((l) => div().text_color(l.id === "summary" ? t.foreground : t.muted).child(l.text)));
+    const stripe = resolveColor(this.config.colors, statusInfo(card).name, statusInfo(card).category);
+    return v_flex().gap(2).p(8).rounded(6).bg(t.raised).border_1().border_color(t.border).when(!!stripe, (e) => e.relative().overflow_hidden().pl(13).child(div().absolute().left(0).top(0).bottom(0).w(3).bg(stripe))).children(lines.map((l) => div().text_color(l.id === "summary" ? t.foreground : t.muted).child(l.text)));
   }
   card(s, card, column, agent) {
     const t = theme();

@@ -12,6 +12,10 @@ yourself. Every key is optional, and these are the defaults:
   "card": ["key", "summary", "assignee", "priority"],
   "detail": ["summary", "status", "assignee", "reporter", "priority", "issuetype", "labels", "created", "updated", "description", "comment"],
   "filters": ["assignee"],
+  "colors": {
+    "categories": { "new": "accent", "indeterminate": "working", "done": "ansi2" },
+    "statuses": {}
+  },
   "agent": {
     "command": ["pi"],
     "prompt": "",
@@ -33,6 +37,8 @@ yourself. Every key is optional, and these are the defaults:
 | `card` | The fields on each card, in order. |
 | `detail` | The fields in the issue overlay, in order. The key and summary always head the overlay, and empty values are skipped. |
 | `filters` | The fields you can filter by, in order. May be empty. |
+| `colors.categories` | The color of each Jira status category: `new` (To Do), `indeterminate` (In Progress) and `done`. A key you leave out keeps its default. |
+| `colors.statuses` | A color per Jira status name, matched case-insensitively, such as `{"In Review": "ansi5"}`. It wins over the category. |
 | `agent.command` | The agent program and its arguments. The issue goes last, as the agent's first message. |
 | `agent.prompt` | Text put before every issue. |
 | `agent.folder` | Where the agent starts until you pick another folder. `~/` works. |
@@ -40,6 +46,27 @@ yourself. Every key is optional, and these are the defaults:
 | `agent.skills.global` | Absolute folders that hold skills, for your user. `~/` works. |
 | `agent.skills.local` | Folders that hold skills, relative to the folder you pick in the dialog. |
 | `agent.skills.default` | Names of skills that start selected. For a name found in both groups, the folder's skill is selected. |
+
+## Colors
+
+Each column header gets a dot and a tinted title, and each card a stripe on its
+left edge, in the color of its status. The issue overlay's status pill uses the
+same color. A column takes the color of its first status.
+
+A color is the name of a Herdr theme color (`accent`, `working`, `blocked`,
+`done`, `ansi0` to `ansi15`, and so on), so it follows your theme, or a hex
+value such as `"#ff8800"`. `"none"` turns the color off: the header is plain and
+the card has no stripe. The default for `done` is `ansi2` because Herdr's `done`
+is blue in some themes, which makes To Do and Done look alike.
+
+```json
+"colors": {
+  "categories": { "new": "none" },
+  "statuses": { "In Review": "ansi5", "Blocked": "#ff4444" }
+}
+```
+
+The colors are in the config file only; the settings panel keeps what is there.
 
 A skill is a subfolder that holds a `SKILL.md`. The skill settings are in the
 config file only; the settings panel keeps what is there.
