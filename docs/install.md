@@ -1,0 +1,97 @@
+# Install and open herdr-jira
+
+You need the Herdr desktop app, `curl`, and a Jira Cloud site with an API token.
+herdr-jira is tested on Herdr 0.1.15 on Linux.
+
+Install it with [herdr-pkg](https://github.com/manastalukdar/herdr-pkg), which
+also handles updates:
+
+```sh
+python3 ~/.config/herdr-app/mods/pkg/pkg.py install noahhhx/herdr-jira --yes
+# or stay on one release:
+python3 ~/.config/herdr-app/mods/pkg/pkg.py install noahhhx/herdr-jira --ref v0.0.1 --yes
+```
+
+To install by hand, copy `mods/jira/` from this repo, or the `jira/` folder from
+a [release](https://github.com/noahhhx/herdr-jira/releases) zip, to
+`~/.config/herdr-app/mods/jira/`. Then run
+`herdr-app check ~/.config/herdr-app/mods/jira`.
+
+Last, give the mod your site, an
+[API token](https://id.atlassian.com/manage-profile/security/api-tokens), and the
+key of the project whose boards you want. Keep the file readable only by you:
+
+```sh
+mkdir -p ~/.config/herdr-jira
+cat > ~/.config/herdr-jira/credentials.json <<'JSON'
+{"site": "https://x.atlassian.net", "email": "you@example.com", "token": "...", "project": "KEY"}
+JSON
+chmod 600 ~/.config/herdr-jira/credentials.json
+```
+
+## What it runs on your machine
+
+- It talks to your Jira site through `curl`.
+- It reads your credentials and `~/.config/herdr-jira/config.json`. The settings
+  panel writes that config file.
+- It keeps your token in a curl config file at
+  `/run/user/<uid>/herdr-jira/curl-auth.conf`, mode 600, which it sets up with
+  `id`, `mkdir`, and `chmod`. The file stays until you log out. If the mod can't
+  write the file, it passes the token in curl's arguments instead.
+- **Send to agent** runs `sh`, `test`, and `hc`, and starts the agent command
+  you configure.
+
+## Open the board
+
+Installing herdr-jira adds no button or menu entry. Herdr rewrites its own
+layouts and mods, such as the tab bar and the sidebar, every time it starts, so
+a plugin can't add a control to them. You add one yourself.
+
+From a shell, open the board in a new tab:
+
+```sh
+herdr-app do tab.new --name Jira --mod jira
+```
+
+To open it with a key, add this line to the `global` section of
+`~/.config/herdr-app/keys.json`. Each press opens a new tab. Pick another key if
+you already use `ctrl-shift-j`.
+
+```json
+"ctrl-shift-j": { "command": "tab.new", "args": { "name": "Jira", "mod": "jira" } }
+```
+
+## Add a Jira button to the tab bar
+
+The button sits next to **Files** and **Changes**. It goes to the space's Jira
+tab, and opens one when the space has none. It needs your own copy of Herdr's
+tab bar.
+
+1. Copy Herdr's layout and its tab bar. `layout.clone` also switches to the copy.
+
+   ```sh
+   herdr-app do layout.clone '{"name":"main","as":"my-layout"}'
+   herdr-app do mod.clone '{"name":"tabs","as":"my-tabs"}'
+   ```
+
+2. In `~/.config/herdr-app/layouts/my-layout.json`, find the block with
+   `"id": "tabs"` and change its `"mod": "tabs"` to `"mod": "my-tabs"`.
+3. In `~/.config/herdr-app/mods/my-tabs/main.js`, add these lines to `render`,
+   just before its last `return h_flex().size_full()`:
+
+   ```js
+   const jiraTab = shown.find(c => panes().some(p => p.tab === c.id && p.mod === "jira"));
+   const jiraButton = h_flex().id("open-jira").h(26).px(8).flex_none().items_center().rounded(6)
+     .text_size(12).text_color(jiraTab?.active ? t.foreground : t.muted)
+     .bg(jiraTab?.active ? t.selected : t.chrome).hover(s => s.bg(t.hover))
+     .on_mouse_down("left", stop)
+     .on_click(() => jiraTab ? run("tab.select", { id: jiraTab.id }) : run("tab.new", { name: "Jira", mod: "jira" }))
+     .child("Jira");
+   ```
+
+4. In the same `return`, add `.child(jiraButton)` after the line that adds the
+   **Changes** button.
+5. Run `herdr-app check ~/.config/herdr-app/mods/my-tabs`.
+
+Herdr doesn't update your copies, and `ctrl-shift-l` switches back to Herdr's
+layout. These steps match the tab bar in Herdr 0.1.15.

@@ -2,7 +2,7 @@
 
 herdr-jira is a Herdr app mod written in TypeScript. `build.mjs` bundles
 `src/main.ts` with esbuild into `mods/jira/main.js`, the JavaScript Herdr runs.
-The README is for people. Keep build, test, and agent rules here.
+The README and `docs/` are for people. Keep build, test, and agent rules here.
 
 ## Verify every change
 

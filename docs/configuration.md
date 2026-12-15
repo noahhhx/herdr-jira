@@ -1,0 +1,48 @@
+# Configure herdr-jira
+
+Press ⚙ on the board to edit the settings in a panel. **Save** writes
+`~/.config/herdr-jira/config.json` and reloads the board. It refuses to save if
+the file changed on disk after you opened the panel. You can also edit the file
+yourself. Every key is optional, and these are the defaults:
+
+```json
+{
+  "credentials": "~/.config/herdr-jira/credentials.json",
+  "boards": [],
+  "card": ["key", "summary", "assignee", "priority"],
+  "detail": ["summary", "status", "assignee", "reporter", "priority", "issuetype", "labels", "created", "updated", "description", "comment"],
+  "filters": ["assignee"],
+  "agent": {
+    "command": ["pi"],
+    "prompt": "",
+    "folder": "~",
+    "context": ["issuetype", "status", "priority", "labels", "description", "comment"]
+  }
+}
+```
+
+| Key | What it sets |
+| --- | --- |
+| `credentials` | The path to your credentials file. |
+| `boards` | The board ids to offer. Empty offers every board of the credentials' `project`. |
+| `card` | The fields on each card, in order. |
+| `detail` | The fields in the issue overlay, in order. The key and summary always head the overlay, and empty values are skipped. |
+| `filters` | The fields you can filter by, in order. May be empty. |
+| `agent.command` | The agent program and its arguments. The issue goes last, as the agent's first message. |
+| `agent.prompt` | Text put before every issue. |
+| `agent.folder` | Where the agent starts until you pick another folder. `~/` works. |
+| `agent.context` | The issue fields that go into the agent's first message. |
+
+The fields are `key`, `summary`, `status`, `assignee`, `reporter`, `priority`,
+`issuetype`, `labels`, `created`, `updated`, `description`, and `comment`. On a
+card, `comment` is the comment count. In the overlay, it is the comment thread,
+oldest first. Any other id, such as `customfield_10016`, is fetched from Jira and
+shown as plain text. A filter on a list field such as `labels` offers one chip
+per value, and cards with no value count as `None`.
+
+In the settings panel, `agent.command` is one line. Whitespace separates the
+arguments, quotes keep spaces together as in `pi --model "my model"`, and a
+backslash escapes the next character. The agent must accept its first message
+as the last argument. pi, claude, codex, and gemini do.
+
+If the config is invalid, the mod shows the problem in place of the board.
