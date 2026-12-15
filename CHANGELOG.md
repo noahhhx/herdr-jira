@@ -5,8 +5,20 @@ early previews; 0.1.0 will be the first polished one.
 
 ## Unreleased
 
+## [0.0.2] - 2026-12-15
+
+- Toggle several sprints on the board: sprint chips work like filter chips,
+  the board shows the union of the selected sprints' issues, and the
+  selection is remembered per site. New `jira.sprint:ID` command.
+- Change an issue's assignee from the issue detail.
+- Columns get a scrollbar that appears on scroll; drag the thumb or pan with
+  the middle mouse button.
 - "⚑ Report issue" button next to settings, opening the GitHub issue chooser.
-- README: "Open the board" covers the shell command, a key binding and a tab-bar button.
+- Fix: saving settings failed on Herdr 0.1.21 because the config folder
+  couldn't be created (#1).
+- Docs moved to a site at https://noahhhx.github.io/herdr-jira/, covering
+  install, opening the board from a shell, a key or a tab-bar button, board
+  use, sending to an agent, and configuration.
 
 ## [0.0.1] - 2026-12-14
 
@@ -23,4 +35,5 @@ First release.
 - Commands: `jira.reload`, `jira.settings`, `jira.open`, `jira.send`, `jira.move`,
   `jira.filter`.
 
+[0.0.2]: https://github.com/noahhhx/herdr-jira/releases/tag/v0.0.2
 [0.0.1]: https://github.com/noahhhx/herdr-jira/releases/tag/v0.0.1
