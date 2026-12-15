@@ -2,12 +2,12 @@
 // renderer. Ids not in the table (e.g. "customfield_10016") request that Jira
 // field and render generically.
 
-import type { Adf, Card } from "./jira";
+import type { Adf, Card, DevSummary } from "./jira";
 
 interface FieldDef {
   jiraField: string;
   label: string;
-  render(value: unknown): string;
+  render(value: unknown, card: Card): string;
 }
 
 // Strings, numbers, {name} / {value} / {displayName} objects, and arrays of those.
@@ -88,9 +88,29 @@ function parseComments(v: unknown): Comment[] {
     .map((c) => ({ author: renderGeneric(c.author) || "Unknown", created: renderDate(c.created), body: renderDescription(c.body) }));
 }
 
+const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
+
+// "⑂ 1 PR merged · 11 commits"; with no pull requests, "⑂ 2 branches · 3 commits"; "" when there is nothing (or not yet known).
+export function renderDev(dev: DevSummary | undefined): string {
+  if (!dev) return "";
+  const first = dev.prs ? plural(dev.prs, "PR") + (dev.prState ? ` ${dev.prState.toLowerCase()}` : "") : dev.branches ? plural(dev.branches, "branch", "branches") : "";
+  const parts = [first, dev.commits ? plural(dev.commits, "commit") : ""].filter(Boolean);
+  return parts.length ? `⑂ ${parts.join(" · ")}` : "";
+}
+
+// Whether a card may have development info. The Development field (customfield_10000) is only a gate:
+// Jira serializes "nothing" as "{}", and search returns null, which means unknown.
+export function mayHaveDev(card: Card): boolean {
+  const v = card.fields.customfield_10000;
+  if (typeof v === "string") return v.trim() !== "{}" && v.trim() !== "";
+  if (typeof v === "object" && v !== null) return Object.keys(v).length > 0;
+  return true;
+}
+
 const generic = (jiraField: string, label: string): FieldDef => ({ jiraField, label, render: renderGeneric });
 
 const FIELDS: Record<string, FieldDef> = {
+  development: { jiraField: "customfield_10000", label: "Development", render: (_, card) => renderDev(card.dev) },
   key: generic("key", "Key"),
   summary: generic("summary", "Summary"),
   status: generic("status", "Status"),
@@ -130,5 +150,5 @@ export function filterValues(id: string, card: Card): string[] {
 
 export function renderField(id: string, card: Card): string {
   const d = def(id);
-  return d.render(d.jiraField === "key" ? card.key : card.fields[d.jiraField]);
+  return d.render(d.jiraField === "key" ? card.key : card.fields[d.jiraField], card);
 }

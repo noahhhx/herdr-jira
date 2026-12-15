@@ -52,7 +52,54 @@ export async function startFakeJira({ port = 0 } = {}) {
   };
   const person = (ref) => (ref ? userDetails(ref) : null);
 
-  const fieldsOf = (i) => ({
+  // The Development field (customfield_10000) as Jira serializes it: a Java-style map in a string, `{}` when there is nothing.
+  const devField = (i) => {
+    const prs = i.dev?.pullRequests ?? [];
+    if (!prs.length && !i.dev?.branches?.length) return '{}';
+    const state = prs.length ? prs.some((p) => p.status === 'OPEN') ? 'OPEN' : prs[0].status : null;
+    return state ? `{pullrequest={dataType=pullrequest, state=${state}, stateCount=${prs.length}}, json={}}` : '{repository={dataType=repository}, json={}}';
+  };
+
+  const devSummary = (i) => {
+    const d = i.dev;
+    const prs = d?.pullRequests ?? [];
+    const branches = d?.branches ?? [];
+    const group = (count, extra = {}) => ({ overall: { count, lastUpdated: count ? i.updated : null, ...extra }, byInstanceType: count ? { [d.instance]: { count, name: 'Bitbucket Server' } } : {} });
+    const state = prs.length ? (prs.some((p) => p.status === 'OPEN') ? 'OPEN' : prs[0].status) : null;
+    const empty = { overall: { count: 0, lastUpdated: null }, byInstanceType: {} };
+    return {
+      errors: [],
+      configErrors: [],
+      summary: {
+        pullrequest: group(prs.length, { state, stateCount: prs.length, open: prs.filter((p) => p.status === 'OPEN').length, dataType: 'pullrequest' }),
+        repository: group(d?.commits ?? 0, { dataType: 'repository' }),
+        branch: group(branches.length),
+        build: empty,
+        review: empty,
+      },
+    };
+  };
+
+  const devDetail = (i, instance, dataType) => {
+    const d = i.dev;
+    const mine = d && d.instance === instance;
+    const instanceInfo = { id: instance, name: 'Bitbucket Server', type: instance, baseUrl: 'https://git.example.com', singleInstance: true };
+    const repoOf = (name) => ({ name, url: `https://git.example.com/projects/DEMO/repos/${name}` });
+    return {
+      errors: [],
+      detail: [{
+        pullRequests: mine && dataType === 'pullrequest' ? d.pullRequests.map((p) => ({
+          id: p.id, name: p.name, url: p.url, status: p.status, lastUpdate: i.updated, repositoryName: p.repo,
+          author: { name: p.author }, source: { branch: p.source, url: '' }, destination: { branch: p.destination, url: '' },
+        })) : [],
+        branches: mine && dataType === 'branch' ? d.branches.map((b) => ({ name: b.name, url: b.url, repository: repoOf(b.repo), lastCommit: { id: 'abc123', displayId: 'abc123' } })) : [],
+        repositories: [],
+        _instance: instanceInfo,
+      }],
+    };
+  };
+
+  const fieldsOf = (i, devNull = false) => ({
     summary: i.summary,
     status: statusDetails(statusOf(i.status)),
     assignee: person(i.assignee),
@@ -65,10 +112,12 @@ export async function startFakeJira({ port = 0 } = {}) {
     comment: commentPage(i),
     created: i.created,
     updated: i.updated,
+    customfield_10000: devNull ? null : devField(i),
   });
 
-  const renderIssue = (i, wanted) => {
-    const all = fieldsOf(i);
+  // `devNull`: search/jql returns null for the Development field, as Jira does; the other endpoints return its string.
+  const renderIssue = (i, wanted, devNull = false) => {
+    const all = fieldsOf(i, devNull);
     // Like Jira: a search without `fields` returns bare ids; anything else adds self, and key only when asked for.
     const out = { id: i.id };
     if (!wanted.some((k) => k !== 'id')) return out;
@@ -88,6 +137,14 @@ export async function startFakeJira({ port = 0 } = {}) {
 
   const findIssue = (idOrKey) => {
     const i = model.issues.find((x) => x.id === idOrKey || x.key.toLowerCase() === idOrKey.toLowerCase());
+    if (!i) throw notFound();
+    return i;
+  };
+
+  const devIssue = (q) => {
+    const id = q.get('issueId');
+    if (!id || !/^\d+$/.test(id)) throw bad('Issue id is required and must be numeric.');
+    const i = model.issues.find((x) => x.id === id);
     if (!i) throw notFound();
     return i;
   };
@@ -334,7 +391,7 @@ export async function startFakeJira({ port = 0 } = {}) {
         const offset = page?.offset ?? 0;
         const slice = hits.slice(offset, offset + max);
         const wanted = fieldList(q) ?? ['id'];
-        const body = { issues: slice.map((i) => renderIssue(i, wanted)) };
+        const body = { issues: slice.map((i) => renderIssue(i, wanted, true)) };
         const more = offset + max < hits.length;
         if (more) body.nextPageToken = encodeToken({ offset: offset + max, jql });
         body.isLast = !more;
@@ -346,6 +403,25 @@ export async function startFakeJira({ port = 0 } = {}) {
       template: `${API}/issue/{issueIdOrKey}`,
       anonymous: () => { throw notFound(); },
       handle: ({ params, q }) => ({ status: 200, body: renderIssue(findIssue(params.issueIdOrKey), fieldList(q) ?? ['*all']) }),
+    },
+    // Jira's undocumented dev-status endpoints take the numeric issue id and are absent from Atlassian's OpenAPI specs (`specless`).
+    {
+      method: 'GET',
+      template: '/rest/dev-status/latest/issue/summary',
+      specless: true,
+      anonymous: () => ({ status: 401, body: LOGIN_REQUIRED }),
+      handle: ({ q }) => ({ status: 200, body: devSummary(devIssue(q)) }),
+    },
+    {
+      method: 'GET',
+      template: '/rest/dev-status/latest/issue/detail',
+      specless: true,
+      anonymous: () => ({ status: 401, body: LOGIN_REQUIRED }),
+      handle: ({ q }) => {
+        const i = devIssue(q);
+        if (!q.get('applicationType') || !q.get('dataType')) throw bad('applicationType and dataType are required.');
+        return { status: 200, body: devDetail(i, q.get('applicationType'), q.get('dataType')) };
+      },
     },
     {
       method: 'PUT',
@@ -582,7 +658,7 @@ export async function startFakeJira({ port = 0 } = {}) {
     }
 
     // Plain-text bodies (the 401) have no schema to check.
-    if (matched && typeof out.body !== 'string') {
+    if (matched && !matched.specless && typeof out.body !== 'string') {
       const violations = validateResponse(matched.method, matched.template, out.status, out.body);
       if (violations.length) {
         console.error(`fake-jira: SPEC VIOLATION in ${req.method} ${url.pathname} -> ${out.status}:\n  ${violations.join('\n  ')}`);
