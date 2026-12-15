@@ -39,6 +39,8 @@ markdown_extensions:
   - md_in_html
   - pymdownx.highlight
   - pymdownx.superfences
+  - pymdownx.snippets:
+      check_paths: true
 
 nav:
   - Home: index.md
@@ -46,3 +48,4 @@ nav:
   - Board: board.md
   - Agents: agents.md
   - Configuration: configuration.md
+  - Changelog: changelog.md
