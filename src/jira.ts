@@ -10,9 +10,15 @@ export interface Board {
   name: string;
   type: "scrum" | "kanban" | "simple";
 }
+// A Jira status: its name and status category key (new, indeterminate, done).
+export interface StatusInfo {
+  name: string;
+  category: string;
+}
 export interface Column {
   name: string;
   statusIds: string[];
+  status?: StatusInfo; // the first status, which colors the column; unset if Jira doesn't list it
 }
 export interface Sprint {
   id: number;
@@ -184,6 +190,12 @@ export class JiraClient {
     const c = await this.request("GET", `/rest/agile/1.0/board/${id}/configuration`);
     const columns: Column[] = (c.columnConfig?.columns ?? []).map((col: Json) => ({ name: String(col.name), statusIds: (col.statuses ?? []).map((s: Json) => String(s.id)) }));
     return { board: this.toBoard(c), columns };
+  }
+
+  // Every status of the site by id; the board configuration lists ids only.
+  async statuses(): Promise<Map<string, StatusInfo>> {
+    const raw: Json[] = await this.request("GET", "/rest/api/3/status");
+    return new Map(raw.map((s) => [String(s.id), { name: String(s.name), category: String(s.statusCategory?.key ?? "new") }]));
   }
 
   async sprints(boardId: number): Promise<Sprint[]> {

@@ -12,6 +12,7 @@ const A = '/rest/api/3';
 const G = '/rest/agile/1.0';
 const T = {
   myself: `${A}/myself`,
+  statuses: `${A}/status`,
   search: `${A}/search/jql`,
   issue: `${A}/issue/{issueIdOrKey}`,
   transitions: `${A}/issue/{issueIdOrKey}/transitions`,
@@ -215,6 +216,17 @@ describe('jira contract', { skip: Boolean(target.skip) }, () => {
         const { body } = await call('GET', T.boardConfig, { path: `${G}/board/1/configuration`, expect: 200 });
         assert.deepEqual(body.columnConfig.columns.map((c) => [c.name, c.statuses.map((x) => x.id)]), [['To Do', ['10']], ['In Progress', ['20']], ['In Review', ['30']], ['Done', ['40']]]);
       }
+    });
+
+    it('lists every status with its category', async () => {
+      const { body } = await call('GET', T.statuses, { expect: 200 });
+      assert.ok(body.length);
+      for (const st of body) {
+        assert.match(st.id, /^\d+$/);
+        assert.ok(st.name);
+        assert.ok(['new', 'indeterminate', 'done', 'undefined'].includes(st.statusCategory.key));
+      }
+      if (!LIVE) assert.deepEqual(body.map((s) => [s.id, s.name, s.statusCategory.key]).sort(), [['10', 'To Do', 'new'], ['20', 'In Progress', 'indeterminate'], ['30', 'In Review', 'indeterminate'], ['40', 'Done', 'done']]);
     });
 
     it('unknown board is 404', async () => {

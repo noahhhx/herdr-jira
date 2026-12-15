@@ -378,6 +378,12 @@ export async function startFakeJira({ port = 0 } = {}) {
     },
     {
       method: 'GET',
+      template: `${API}/status`,
+      anonymous: () => ({ status: 401, body: LOGIN_REQUIRED }),
+      handle: () => ({ status: 200, body: model.statuses.map(statusDetails) }),
+    },
+    {
+      method: 'GET',
       template: `${API}/search/jql`,
       handle: ({ q, principal }) => {
         const token = q.get('nextPageToken');
