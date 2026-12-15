@@ -44,10 +44,12 @@
         
         
         <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
-        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=JetBrains+Mono:300,300i,400,400i,700,700i%7CJetBrains+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"JetBrains Mono";--md-code-font:"JetBrains Mono"}</style>
       
     
+    
+      <link rel="stylesheet" href="stylesheets/terminal.css">
     
     <script>__md_scope=new URL(".",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
@@ -74,7 +76,7 @@
     <div data-md-component="skip">
       
         
-        <a href="#herdr-jira" class="md-skip">
+        <a href="#where-to-start" class="md-skip">
           Skip to content
         </a>
       
@@ -221,7 +223,9 @@
           
             
               
-              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" hidden>
                 <div class="md-sidebar__scrollwrap">
                   <div class="md-sidebar__inner">
                     
@@ -266,8 +270,6 @@
       <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
       
       
-        
-      
       
         <label class="md-nav__link md-nav__link--active" for="__toc">
           
@@ -309,8 +311,6 @@
 <nav class="md-nav md-nav--secondary" aria-label="Table of contents">
   
   
-  
-    
   
   
     <label class="md-nav__title" for="__toc">
@@ -454,7 +454,9 @@
             
             
               
-              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" hidden>
                 <div class="md-sidebar__scrollwrap">
                   <div class="md-sidebar__inner">
                     
@@ -462,8 +464,6 @@
 <nav class="md-nav md-nav--secondary" aria-label="Table of contents">
   
   
-  
-    
   
   
     <label class="md-nav__title" for="__toc">
@@ -496,24 +496,25 @@
               
               <article class="md-content__inner md-typeset">
                 
-                  
+<section class="tn-hero">
+  <div class="tn-prompt"><span class="d">$</span> herdr-app do <span class="arg">jira.open:DEMO-2</span></div>
+  <h1 class="tn-big">Your Jira board,<br>inside <a href="https://github.com/topics/herdr"><em>Herdr.</em></a><span class="tn-cur"></span></h1>
+  <p class="tn-lead">Pick a sprint and drag its cards between columns. Open an issue <b>without leaving your terminal</b>. Hand it to a coding agent, and watch the agent work from the card.</p>
+  <div class="tn-ctas"><a class="tn-btn" href="install/">▶ Install</a><a class="tn-btn o" href="board/">Use the board</a></div>
 
+  <div class="tn-frame tn-shot">
+    <span class="t"><b>●</b> pane 1 · jira</span>
+    <div class="bar"><span class="tn-dot b"></span><span class="tn-dot a"></span><span class="tn-dot g"></span><span class="r">herdr 0.x</span></div>
+    <img src="img/board.png" alt="The herdr-jira board, with a sprint's cards in columns">
+  </div>
 
-  
-  
-
-
-<h1 id="herdr-jira">herdr-jira</h1>
-<p>Your Jira board, inside <a href="https://github.com/topics/herdr">Herdr</a>.</p>
-<p>Pick a sprint and drag its cards between columns. Open an issue without leaving
-your terminal. Hand it to a coding agent, and watch the agent work from the card.</p>
-<p><img alt="The herdr-jira board, with a sprint's cards in columns" src="img/board.png" /></p>
-<div class="admonition note">
+  <div class="admonition note">
 <p class="admonition-title">Note</p>
 <p>Early release (0.0.x). Expect rough edges, and
 <a href="https://github.com/noahhhx/herdr-jira/issues/new/choose">report them</a>.</p>
 </div>
-<h2 id="where-to-start">Where to start</h2>
+<h2 class="tn-ls" id="where-to-start">Where to start</h2>
+<div class="tn-start">
 <ul>
 <li><a href="install/">Install</a> the mod and give it your Jira Cloud site, an API token,
   and a project key.</li>
@@ -521,20 +522,10 @@ your terminal. Hand it to a coding agent, and watch the agent work from the card
 <li><a href="agents/">Send an issue to an agent</a>.</li>
 <li><a href="configuration/">Configure</a> cards, filters, and the agent.</li>
 </ul>
-<p><a href="https://github.com/noahhhx/herdr-jira/blob/main/LICENSE">MIT licensed</a>.</p>
+</div>
+<p class="tn-foot"><a href="https://github.com/noahhhx/herdr-jira/blob/main/LICENSE">MIT licensed</a>.</p>
+</section>
 
-
-
-
-
-
-
-
-
-
-
-
-                
               </article>
             </div>
           
@@ -571,7 +562,7 @@ your terminal. Hand it to a coding agent, and watch the agent work from the card
     
       
       
-      <script id="__config" type="application/json">{"annotate": null, "base": ".", "features": ["navigation.sections", "content.code.copy"], "search": "assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
+      <script id="__config" type="application/json">{"annotate": null, "base": ".", "features": ["navigation.sections", "content.code.copy", "search.highlight"], "search": "assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
     
     
       <script src="assets/javascripts/bundle.a5f9d56c.min.js"></script>
