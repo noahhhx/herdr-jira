@@ -502,10 +502,18 @@ yourself. Every key is optional, and these are the defaults:</p>
 </tbody>
 </table>
 <p>The fields are <code>key</code>, <code>summary</code>, <code>status</code>, <code>assignee</code>, <code>reporter</code>, <code>priority</code>,
-<code>issuetype</code>, <code>labels</code>, <code>created</code>, <code>updated</code>, <code>description</code>, and <code>comment</code>. On a
+<code>issuetype</code>, <code>labels</code>, <code>created</code>, <code>updated</code>, <code>description</code>, <code>comment</code>, and
+<code>development</code>. On a
 card, <code>comment</code> is the comment count. In the overlay, it is the comment thread,
 oldest first. Any other id, such as <code>customfield_10016</code>, is fetched from Jira and
-shown as plain text. A filter on a list field such as <code>labels</code> offers one chip
+shown as plain text.</p>
+<p><code>development</code> is off by default. On a card it is a badge such as
+<code>⑂ 1 PR merged · 11 commits</code>, filled in after the board renders. In the overlay it
+is a section listing each pull request (status, <code>source → destination</code>, repo) and
+branch; click one to open it. It costs one extra request per card, skipped for
+issues Jira says have none, and uses Jira Cloud's undocumented dev-status
+endpoints.</p>
+<p>A filter on a list field such as <code>labels</code> offers one chip
 per value, and cards with no value count as <code>None</code>.</p>
 <p>In the settings panel, <code>agent.command</code> is one line. Whitespace separates the
 arguments, quotes keep spaces together as in <code>pi --model "my model"</code>, and a
