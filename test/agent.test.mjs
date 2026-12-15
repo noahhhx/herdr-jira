@@ -14,7 +14,7 @@ before(async () => {
     await build({
       entryPoints: [entry], outfile, bundle: true, format: 'esm', platform: 'node', logLevel: 'silent',
       plugins: [{ name: 'herdr-stub', setup: (b) => b.onResolve({ filter: /^herdr$/ }, () => ({ path: 'herdr', namespace: 'stub' })) },
-        { name: 'herdr-stub-load', setup: (b) => b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'export const home = () => "/home/u"; export const appHome = () => "/app"; export const readTextFile = async () => null; export const writeTextFile = async () => null; export const exec = async () => ({ code: 0, stdout: "", stderr: "" });' })) }],
+        { name: 'herdr-stub-load', setup: (b) => b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'export const theme = () => ({}); export const home = () => "/home/u"; export const appHome = () => "/app"; export const readTextFile = async () => null; export const writeTextFile = async () => null; export const exec = async () => ({ code: 0, stdout: "", stderr: "" });' })) }],
     });
     return import(outfile);
   };
