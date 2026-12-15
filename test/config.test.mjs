@@ -76,3 +76,12 @@ describe('pickColorSpec', () => {
     assert.equal(config.pickColorSpec(c, 'X', 'toString'), 'accent');
   });
 });
+
+describe('parseConfig detailWidth', () => {
+  const width = (w) => config.parseConfig(JSON.stringify({ detailWidth: w }), 'c.json').detailWidth;
+  it('defaults to 85', () => assert.equal(config.parseConfig('{}', 'c.json').detailWidth, 85));
+  it('accepts 30 to 100', () => { assert.equal(width(30), 30); assert.equal(width(97.5), 97.5); assert.equal(width(100), 100); });
+  it('rejects anything else', () => {
+    for (const w of [29, 101, '90', 'wide']) assert.throws(() => width(w), config.ConfigError, JSON.stringify(w));
+  });
+});

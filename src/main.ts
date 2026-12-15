@@ -39,6 +39,7 @@ interface Draft {
   context: string[];
   colors: ColorsConfig; // config file only: carried from what was read, so Save keeps it
   skills: AgentConfig["skills"]; // likewise
+  detailWidth: number; // likewise
   available: Board[]; // every board of the project, fetched on open, so boards outside the config can be picked
   boardsError: string | null; // why `available` couldn't be fetched
   error: string | null;
@@ -382,7 +383,7 @@ export default class Jira extends View {
       this.agentFolderInput.set_value(config.agent.folder);
       this.refreshAgents(cx);
       for (const [list] of LISTS) this.fieldInput[list].set_value("");
-      this.settings = { boards: config.boards, card: config.card, detail: config.detail, filters: config.filters, context: config.agent.context, colors: config.colors, skills: config.agent.skills, available: [], boardsError: null, error, saving: false };
+      this.settings = { boards: config.boards, card: config.card, detail: config.detail, filters: config.filters, context: config.agent.context, colors: config.colors, skills: config.agent.skills, detailWidth: config.detailWidth, available: [], boardsError: null, error, saving: false };
       cx.notify();
       try {
         const creds = await loadCredentials(config);
@@ -402,7 +403,7 @@ export default class Jira extends View {
     this.draft(cx, { saving: true, error: null });
     cx.spawn(async (cx) => {
       try {
-        await saveConfig(snapshot, { credentials: this.credsInput.value().trim(), boards: d.boards, card: d.card, detail: d.detail, filters: d.filters, colors: d.colors, agent: this.agentDraft(d) });
+        await saveConfig(snapshot, { credentials: this.credsInput.value().trim(), boards: d.boards, card: d.card, detail: d.detail, filters: d.filters, detailWidth: d.detailWidth, colors: d.colors, agent: this.agentDraft(d) });
         if (g === this.settingsGen) this.closeSettings(cx);
         this.reload(cx);
       } catch (e) {
@@ -989,7 +990,7 @@ export default class Jira extends View {
     const footer = h_flex().flex_none().gap(16).items_center().px(24).py(10).border_t_1().border_color(t.border).bg(t.surface).text_size(12).text_color(t.dim)
       .child(div().flex_1().min_w_0().truncate().child(stamps.join("  ·  ")))
       .child(d.pending ? div().flex_none().text_color(t.working).child("Saving…") : div().flex_none().child(d.editing || d.picker ? "Esc to cancel" : "Esc to close"));
-    const panel = v_flex().id("detail").track_focus(this.detailFocus).w("85%").max_w(720).max_h("85%").rounded(12).overflow_hidden()
+    const panel = v_flex().id("detail").track_focus(this.detailFocus).w(`${this.config?.detailWidth ?? DEFAULT_CONFIG.detailWidth}%`).max_h("85%").rounded(12).overflow_hidden()
       .bg(t.popover).border_1().border_color(t.border).shadow_lg().text_size(13)
       .on_key_down((e, cx) => { if (e.key === "escape") (d.editing || d.picker ? this.cancelEdit(cx) : this.closeDetail(cx)); })
       .on_mouse_down("left", (_, cx) => cx.stop_propagation())
