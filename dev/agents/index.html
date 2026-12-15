@@ -352,6 +352,24 @@
         
       
       
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agents
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
       <a href="./" class="md-nav__link md-nav__link--active">
         
   
@@ -368,6 +386,47 @@
   
 
       </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#skills" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Skills
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#starting" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Starting
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
       
     </li>
   
@@ -420,6 +479,36 @@
     
   
   
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#skills" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Skills
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#starting" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Starting
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
 </nav>
                   </div>
                 </div>
@@ -445,11 +534,30 @@ dialog where you pick an installed agent, a folder, the issue fields to
 include, and any extra instructions. The folder can be typed, browsed, or one of
 the last five you used. The dialog starts on the last folder you used for that
 Jira site.</p>
+<h2 id="skills">Skills</h2>
+<p>The <strong>Skills</strong> row lists the skills the dialog finds, in two groups: <strong>Global</strong>
+(<code>agent.skills.global</code>, <code>~/.claude/skills</code> and <code>~/.agents/skills</code> by default) and
+<strong>This folder</strong> (<code>agent.skills.local</code> inside the folder you picked). A skill is a
+subfolder that holds a <code>SKILL.md</code>. Each chip shows the skill's <code>name</code> from its
+front matter, or its folder name, and hovering shows its <code>description</code>. A skill
+that two folders reach, for example through a symlink, is listed once. When both
+groups have a skill with the same name, each chip carries its group.</p>
+<p>Pick zero or more. The list updates when you change the folder, and the dialog
+remembers your choice for each folder and Jira site. Until you choose, the skills
+named in <code>agent.skills.default</code> start selected. <code>jira.send:KEY:now</code> uses the
+remembered or default choice for its folder. <strong>Start agent</strong> adds this to the
+first message, so any agent can read the skills:</p>
+<div class="highlight"><pre><span></span><code>Use these skills for this task:
+- triage: /home/me/.claude/skills/triage/SKILL.md
+- dev-loop: /work/repo/.agents/skills/dev-loop/SKILL.md
+</code></pre></div>
+<h2 id="starting">Starting</h2>
 <p><strong>Start agent</strong> opens a new tab, named after the issue, in the Herdr space of
 that folder. If no space has that folder, it makes one. The agent runs in your
 interactive shell, and its first message is the issue:</p>
 <ol>
 <li>your configured prompt</li>
+<li>the skills you chose, if any</li>
 <li>the issue's key, summary, and link</li>
 <li>the fields you chose, then the description and comments</li>
 <li>your extra instructions</li>

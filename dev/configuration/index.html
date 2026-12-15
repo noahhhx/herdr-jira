@@ -451,7 +451,12 @@ yourself. Every key is optional, and these are the defaults:</p>
 <span class="w">    </span><span class="nt">"command"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"pi"</span><span class="p">],</span>
 <span class="w">    </span><span class="nt">"prompt"</span><span class="p">:</span><span class="w"> </span><span class="s2">""</span><span class="p">,</span>
 <span class="w">    </span><span class="nt">"folder"</span><span class="p">:</span><span class="w"> </span><span class="s2">"~"</span><span class="p">,</span>
-<span class="w">    </span><span class="nt">"context"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"issuetype"</span><span class="p">,</span><span class="w"> </span><span class="s2">"status"</span><span class="p">,</span><span class="w"> </span><span class="s2">"priority"</span><span class="p">,</span><span class="w"> </span><span class="s2">"labels"</span><span class="p">,</span><span class="w"> </span><span class="s2">"description"</span><span class="p">,</span><span class="w"> </span><span class="s2">"comment"</span><span class="p">]</span>
+<span class="w">    </span><span class="nt">"context"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"issuetype"</span><span class="p">,</span><span class="w"> </span><span class="s2">"status"</span><span class="p">,</span><span class="w"> </span><span class="s2">"priority"</span><span class="p">,</span><span class="w"> </span><span class="s2">"labels"</span><span class="p">,</span><span class="w"> </span><span class="s2">"description"</span><span class="p">,</span><span class="w"> </span><span class="s2">"comment"</span><span class="p">],</span>
+<span class="w">    </span><span class="nt">"skills"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="nt">"global"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"~/.claude/skills"</span><span class="p">,</span><span class="w"> </span><span class="s2">"~/.agents/skills"</span><span class="p">],</span>
+<span class="w">      </span><span class="nt">"local"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">".claude/skills"</span><span class="p">,</span><span class="w"> </span><span class="s2">".agents/skills"</span><span class="p">],</span>
+<span class="w">      </span><span class="nt">"default"</span><span class="p">:</span><span class="w"> </span><span class="p">[]</span>
+<span class="w">    </span><span class="p">}</span>
 <span class="w">  </span><span class="p">}</span>
 <span class="p">}</span>
 </code></pre></div>
@@ -499,8 +504,22 @@ yourself. Every key is optional, and these are the defaults:</p>
 <td><code>agent.context</code></td>
 <td>The issue fields that go into the agent's first message.</td>
 </tr>
+<tr>
+<td><code>agent.skills.global</code></td>
+<td>Absolute folders that hold skills, for your user. <code>~/</code> works.</td>
+</tr>
+<tr>
+<td><code>agent.skills.local</code></td>
+<td>Folders that hold skills, relative to the folder you pick in the dialog.</td>
+</tr>
+<tr>
+<td><code>agent.skills.default</code></td>
+<td>Names of skills that start selected. For a name found in both groups, the folder's skill is selected.</td>
+</tr>
 </tbody>
 </table>
+<p>A skill is a subfolder that holds a <code>SKILL.md</code>. The skill settings are in the
+config file only; the settings panel keeps what is there.</p>
 <p>The fields are <code>key</code>, <code>summary</code>, <code>status</code>, <code>assignee</code>, <code>reporter</code>, <code>priority</code>,
 <code>issuetype</code>, <code>labels</code>, <code>created</code>, <code>updated</code>, <code>description</code>, <code>comment</code>, and
 <code>development</code>. On a
