@@ -362,6 +362,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#updates" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Updates
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#open-the-board" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -510,6 +521,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#updates" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Updates
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#open-the-board" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -584,7 +606,22 @@ chmod<span class="w"> </span><span class="m">600</span><span class="w"> </span>~
   write the file, it passes the token in curl's arguments instead.</li>
 <li><strong>Send to agent</strong> runs <code>sh</code>, <code>test</code>, and <code>hc</code>, and starts the agent command
   you configure.</li>
+<li>It checks for updates with <code>curl</code> against <code>github.com</code> and, when you
+  click <strong>Update</strong>, against <code>raw.githubusercontent.com</code>. The update runs
+  <code>mktemp</code>, <code>chmod</code>, <code>test</code>, <code>cat</code>, <code>mv</code>, and <code>rm</code> in the mod's folder. See
+  <a href="#updates">Updates</a>.</li>
 </ul>
+<h2 id="updates">Updates</h2>
+<p>The mod checks GitHub for a newer release when it loads and every six hours
+after, and caches the answer. When one exists, Herdr shows a toast once per
+release, and a <strong>⬆ Update to vX.Y.Z</strong> button appears next to ⚙. Click either
+to update.</p>
+<p>The update downloads <code>mod.json</code> and <code>main.js</code> from the release tag into
+temporary files in the mod's folder, then moves them over the installed files.
+Herdr reloads the mod when <code>main.js</code> changes. If a download fails, the button
+becomes <strong>⬆ Retry update</strong> and a toast gives the reason. The installed files
+equal the tagged commit exactly, so a package manager such as herdr-pkg keeps
+working.</p>
 <h2 id="open-the-board">Open the board</h2>
 <p>Installing herdr-jira adds no button or menu entry. Herdr rewrites its own
 layouts and mods, such as the tab bar and the sidebar, every time it starts, so
