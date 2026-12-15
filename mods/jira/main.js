@@ -664,7 +664,7 @@ var JiraClient = class {
 import { appHome as appHome2, exec as exec3 } from "herdr";
 
 // package.json
-var version = "0.0.2";
+var version = "0.0.3";
 
 // src/update.ts
 var VERSION = version;

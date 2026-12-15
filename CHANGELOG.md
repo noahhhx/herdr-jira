@@ -5,6 +5,8 @@ early previews; 0.1.0 will be the first polished one.
 
 ## Unreleased
 
+## [0.0.3] - 2026-12-15
+
 - Update from inside Herdr: the mod checks GitHub for a newer release, shows a
   toast once per release, and adds a **⬆ Update** button next to ⚙ that installs
   it in one click.
@@ -17,6 +19,15 @@ early previews; 0.1.0 will be the first polished one.
   adds the chosen ones (name and `SKILL.md` path) to the agent's first message.
   Your choice is remembered per folder, and `agent.skills.default` names the
   skills that start selected.
+- Development info: add `development` to `card` or `detail` to show a badge
+  such as `⑂ 1 PR merged · 11 commits` on cards and a Development section,
+  listing pull requests and branches, in the issue overlay.
+- The issue overlay is 75% of the pane wide by default; set it with
+  `detailWidth` (30 to 100).
+- Settings sections start closed; click a header to open it.
+- Select and copy text in the issue description and comments.
+- Fix: columns scroll again (#2).
+- Fix: the mouse wheel over an overlay no longer scrolls the board behind it.
 
 ## [0.0.2] - 2026-12-15
 
@@ -48,5 +59,6 @@ First release.
 - Commands: `jira.reload`, `jira.settings`, `jira.open`, `jira.send`, `jira.move`,
   `jira.filter`.
 
+[0.0.3]: https://github.com/noahhhx/herdr-jira/releases/tag/v0.0.3
 [0.0.2]: https://github.com/noahhhx/herdr-jira/releases/tag/v0.0.2
 [0.0.1]: https://github.com/noahhhx/herdr-jira/releases/tag/v0.0.1

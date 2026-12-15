@@ -9,7 +9,7 @@ also handles updates:
 ```sh
 python3 ~/.config/herdr-app/mods/pkg/pkg.py install noahhhx/herdr-jira --yes
 # or stay on one release:
-python3 ~/.config/herdr-app/mods/pkg/pkg.py install noahhhx/herdr-jira --ref v0.0.2 --yes
+python3 ~/.config/herdr-app/mods/pkg/pkg.py install noahhhx/herdr-jira --ref v0.0.3 --yes
 ```
 
 To install by hand, copy `mods/jira/` from this repo, or the `jira/` folder from
