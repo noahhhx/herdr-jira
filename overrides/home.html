@@ -1,0 +1,17 @@
+{% extends "main.html" %}
+{% block content %}
+<section class="tn-hero">
+  <div class="tn-prompt"><span class="d">$</span> herdr-app do <span class="arg">jira.open:DEMO-2</span></div>
+  <h1 class="tn-big">Your Jira board,<br>inside <a href="https://github.com/topics/herdr"><em>Herdr.</em></a><span class="tn-cur"></span></h1>
+  <p class="tn-lead">Pick a sprint and drag its cards between columns. Open an issue <b>without leaving your terminal</b>. Hand it to a coding agent, and watch the agent work from the card.</p>
+  <div class="tn-ctas"><a class="tn-btn" href="{{ 'install/' | url }}">▶ Install</a><a class="tn-btn o" href="{{ 'board/' | url }}">Use the board</a></div>
+
+  <div class="tn-frame tn-shot">
+    <span class="t"><b>●</b> pane 1 · jira</span>
+    <div class="bar"><span class="tn-dot b"></span><span class="tn-dot a"></span><span class="tn-dot g"></span><span class="r">herdr 0.x</span></div>
+    <img src="{{ 'img/board.png' | url }}" alt="The herdr-jira board, with a sprint's cards in columns">
+  </div>
+
+  {{ page.content }}
+</section>
+{% endblock %}

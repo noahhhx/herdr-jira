@@ -5,6 +5,10 @@ edit_uri: edit/main/docs/
 
 theme:
   name: material
+  custom_dir: overrides
+  font:
+    text: JetBrains Mono
+    code: JetBrains Mono
   palette:
     - media: "(prefers-color-scheme: dark)"
       scheme: slate
@@ -19,6 +23,10 @@ theme:
   features:
     - navigation.sections
     - content.code.copy
+    - search.highlight
+
+extra_css:
+  - stylesheets/terminal.css
 
 extra:
   version:
@@ -27,6 +35,8 @@ extra:
 markdown_extensions:
   - tables
   - admonition
+  - attr_list
+  - md_in_html
   - pymdownx.highlight
   - pymdownx.superfences
 
