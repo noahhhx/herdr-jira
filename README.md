@@ -40,7 +40,7 @@ JSON
 chmod 600 ~/.config/herdr-jira/credentials.json
 ```
 
-Open it with `herdr-app do tab.new --name Jira --mod jira`. Optional settings are
+To open the board, see [Open the board](#open-the-board). Optional settings are
 under [Configure](#configure).
 
 What the mod does on your machine:
@@ -51,6 +51,59 @@ What the mod does on your machine:
   (mode 600), set up with `id`, `mkdir` and `chmod`. The file stays until you log out.
   If it can't write the file, it passes the token in curl's arguments instead.
 - "Send to agent" runs `sh`, `test` and `hc`, and starts the agent command you configure.
+
+## Open the board
+
+Installing herdr-jira adds no button or menu entry. Herdr rewrites its own layouts
+and mods, such as the tab bar and the sidebar, every time it starts. A plugin can't
+add a control to them, so you add one yourself.
+
+From a shell, open the board in a new tab:
+
+```sh
+herdr-app do tab.new --name Jira --mod jira
+```
+
+To open it with a key, add this line to the `global` section of
+`~/.config/herdr-app/keys.json`. Pick another key if you already use `ctrl-shift-j`.
+Each press opens a new tab.
+
+```json
+"ctrl-shift-j": { "command": "tab.new", "args": { "name": "Jira", "mod": "jira" } }
+```
+
+To get a **Jira** button in the tab bar, next to **Files** and **Changes**, use your own
+copy of the tab bar. The button goes to the space's Jira tab, and opens one when the
+space has none.
+
+1. Copy Herdr's layout and its tab bar. `layout.clone` also switches to the copy.
+
+   ```sh
+   herdr-app do layout.clone '{"name":"main","as":"my-layout"}'
+   herdr-app do mod.clone '{"name":"tabs","as":"my-tabs"}'
+   ```
+
+2. In `~/.config/herdr-app/layouts/my-layout.json`, find the block with `"id": "tabs"`
+   and change its `"mod": "tabs"` to `"mod": "my-tabs"`.
+3. In `~/.config/herdr-app/mods/my-tabs/main.js`, add these lines to `render`, just
+   before its last `return h_flex().size_full()`:
+
+   ```js
+   const jiraTab = shown.find(c => panes().some(p => p.tab === c.id && p.mod === "jira"));
+   const jiraButton = h_flex().id("open-jira").h(26).px(8).flex_none().items_center().rounded(6)
+     .text_size(12).text_color(jiraTab?.active ? t.foreground : t.muted)
+     .bg(jiraTab?.active ? t.selected : t.chrome).hover(s => s.bg(t.hover))
+     .on_mouse_down("left", stop)
+     .on_click(() => jiraTab ? run("tab.select", { id: jiraTab.id }) : run("tab.new", { name: "Jira", mod: "jira" }))
+     .child("Jira");
+   ```
+
+4. In the same `return`, add `.child(jiraButton)` after the line that adds the
+   **Changes** button.
+5. Run `herdr-app check ~/.config/herdr-app/mods/my-tabs`.
+
+Your copies are yours. Herdr doesn't update them, and `ctrl-shift-l` switches back to
+Herdr's layout. These steps match the tab bar in Herdr 0.1.15.
 
 ## Configure
 

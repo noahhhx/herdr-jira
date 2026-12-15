@@ -6,6 +6,7 @@ early previews; 0.1.0 will be the first polished one.
 ## Unreleased
 
 - "⚑ Report issue" button next to settings, opening the GitHub issue chooser.
+- README: "Open the board" covers the shell command, a key binding and a tab-bar button.
 
 ## [0.0.1] - 2026-12-14
 
