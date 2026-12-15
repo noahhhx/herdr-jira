@@ -40,6 +40,24 @@ chmod 600 ~/.config/herdr-jira/credentials.json
   write the file, it passes the token in curl's arguments instead.
 - **Send to agent** runs `sh`, `test`, and `hc`, and starts the agent command
   you configure.
+- It checks for updates with `curl` against `github.com` and, when you
+  click **Update**, against `raw.githubusercontent.com`. The update runs
+  `mktemp`, `chmod`, `test`, `cat`, `mv`, and `rm` in the mod's folder. See
+  [Updates](#updates).
+
+## Updates
+
+The mod checks GitHub for a newer release when it loads and every six hours
+after, and caches the answer. When one exists, Herdr shows a toast once per
+release, and a **⬆ Update to vX.Y.Z** button appears next to ⚙. Click either
+to update.
+
+The update downloads `mod.json` and `main.js` from the release tag into
+temporary files in the mod's folder, then moves them over the installed files.
+Herdr reloads the mod when `main.js` changes. If a download fails, the button
+becomes **⬆ Retry update** and a toast gives the reason. The installed files
+equal the tagged commit exactly, so a package manager such as herdr-pkg keeps
+working.
 
 ## Open the board
 

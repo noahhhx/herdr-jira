@@ -5,6 +5,9 @@ early previews; 0.1.0 will be the first polished one.
 
 ## Unreleased
 
+- Update from inside Herdr: the mod checks GitHub for a newer release, shows a
+  toast once per release, and adds a **⬆ Update** button next to ⚙ that installs
+  it in one click.
 - Status colors: column headers get a dot and a tinted title, cards a stripe,
   and the issue overlay's status pill matches, all in the color of the status.
   Set them with `colors.categories` and `colors.statuses` in the config file

@@ -5,7 +5,7 @@
 import { View, div } from "gpui-kit";
 import type { Color, Context, Task, Element, FocusHandle, Point, Size } from "gpui-kit";
 import { Input, InputState, Textarea, TextareaState, TextView, h_flex, v_flex } from "gpui-base";
-import { exec, hc, knownAgents, nextCommand, notify, panes, pickFolder, readTextFile, run, settings, spaces, terminals } from "herdr";
+import { checking, exec, hc, knownAgents, nextCommand, notify, panes, pickFolder, readTextFile, run, settings, spaces, terminals } from "herdr";
 import { buildTask, joinCommand, launchArgs, newId, spaceFor, splitCommand, trackAgents } from "./agent";
 import type { TrackedAgent } from "./agent";
 import { DEFAULT_CONFIG, expand, loadConfig, loadCredentials, locateConfig, parseConfig, saveConfig } from "./config";
@@ -16,6 +16,7 @@ import type { Assignee, Board, Card, Column, DevDetail, DevSummary, PrState, Spr
 import { findSkills, defaultSelection } from "./skills";
 import type { Skill } from "./skills";
 import { theme, type ThemeColor } from "./theme";
+import { VERSION, install, latestVersion, newer } from "./update";
 
 interface Ready {
   kind: "ready";
@@ -28,6 +29,8 @@ interface Ready {
   cards: Card[];
   notice: string | null;
 }
+// Whether a newer release exists, and how installing it is going.
+type Update = { kind: "current" } | { kind: "available"; tag: string } | { kind: "installing"; tag: string } | { kind: "failed"; tag: string; message: string };
 type State = { kind: "loading"; what: string } | { kind: "error"; message: string } | Ready;
 
 // The settings panel's working copy; edits replace it, Save writes it.
@@ -166,6 +169,7 @@ const remembered = (key: string): number | null => {
 export default class Jira extends View {
   private state: State = { kind: "loading", what: "Loading…" };
   private config: Config | null = null;
+  private upd: Update = { kind: "current" };
   private settings: Draft | null = null; // null = board view
   private settingsGen = 0; // bumped by every open/close; async work from an older panel is dropped
   private openSections = new Set<string>(); // titles of the expanded settings cards; the rest show only their header
@@ -237,13 +241,18 @@ export default class Jira extends View {
     this.promptInput = TextareaState.new({ placeholder: "Sent before the issue in every task", rows: 4 });
     this.agentFolderInput = InputState.new({ placeholder: "~" });
     this.reload(cx);
+    if (!checking()) {
+      this.checkUpdate(cx);
+      cx.timer.every(6 * 3600 * 1000, (acx) => this.checkUpdate(acx));
+    }
     cx.spawn(async (cx) => {
       for (;;) {
-        // "reload", "settings", "open KEY", "send KEY" (dialog), "send KEY now", "move KEY next|prev", "filter FIELD VALUE" (toggle), "filter" (clear), "sprint ID" (toggle)
+        // "reload", "update", "settings", "open KEY", "send KEY" (dialog), "send KEY now", "move KEY next|prev", "filter FIELD VALUE" (toggle), "filter" (clear), "sprint ID" (toggle)
         const raw = await nextCommand();
         const [cmd, key, dir] = raw.split(/[\s:]+/);
         const toggle = /^filter[\s:]+([^\s:]+)[\s:]+(.+)$/.exec(raw);
         if (cmd === "reload") this.reload(cx);
+        else if (cmd === "update") this.runUpdate(cx);
         else if (toggle) this.toggleFilter(cx, toggle[1]!, toggle[2]!);
         else if (cmd === "filter") this.filter = new Map();
         else if (cmd === "sprint" && key) {
@@ -256,6 +265,46 @@ export default class Jira extends View {
         cx.notify();
       }
     });
+  }
+
+  // Ask GitHub for the newest release; announce it once per tag.
+  private checkUpdate(cx: Context) {
+    cx.spawn(async (cx) => {
+      const tag = await latestVersion();
+      if (!tag || !newer(tag, VERSION) || this.upd.kind === "installing") return;
+      this.upd = { kind: "available", tag };
+      cx.notify();
+      if (localStorage.getItem("jira.updateNotified") !== tag) {
+        localStorage.setItem("jira.updateNotified", tag);
+        notify({ title: `herdr-jira ${tag} is available`, body: `You have v${VERSION}. Click to update.`, level: "info", action: { name: "jira.update" } });
+      }
+    });
+  }
+
+  private runUpdate(cx: Context) {
+    const u = this.upd;
+    if (u.kind !== "available" && u.kind !== "failed") return;
+    const tag = u.tag;
+    this.upd = { kind: "installing", tag };
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        await install(tag);
+        notify({ title: `herdr-jira updated to ${tag}`, body: "Herdr reloads the mod now.", level: "success" });
+      } catch (e) {
+        this.upd = { kind: "failed", tag, message: messageOf(e) };
+        notify({ title: `herdr-jira update to ${tag} failed`, body: messageOf(e), level: "error" });
+      }
+      cx.notify();
+    });
+  }
+
+  private updateButton(): Element[] {
+    const u = this.upd;
+    if (u.kind === "current") return [];
+    const t = theme();
+    if (u.kind === "installing") return [div().id("update").px(8).py(3).rounded(6).flex_none().bg(t.raised).text_color(t.muted).child("Updating…")];
+    return [this.button("update", u.kind === "failed" ? "⬆ Retry update" : `⬆ Update to ${u.tag}`, (cx) => this.runUpdate(cx)).bg(t.selected)];
   }
 
   private set(cx: Context, state: State) {
@@ -1336,7 +1385,7 @@ export default class Jira extends View {
       return root
         .child(div().text_color(t.blocked).font_semibold().child("Jira can't load"))
         .child(div().text_color(t.foreground).child(s.message))
-        .child(h_flex().gap(6).child(this.button("retry", "↻ Retry", (cx) => this.reload(cx))).child(this.button("settings", "⚙", (cx) => this.openSettings(cx))).child(this.reportButton()));
+        .child(h_flex().gap(6).child(this.button("retry", "↻ Retry", (cx) => this.reload(cx))).children(this.updateButton()).child(this.button("settings", "⚙", (cx) => this.openSettings(cx))).child(this.reportButton()));
     }
 
     root.child(
@@ -1344,6 +1393,7 @@ export default class Jira extends View {
         .children(s.boards.map((b) => chip(`board-${b.id}`, b.name, b.id === s.board.id, (cx) => this.selectBoard(cx, b))))
         .child(div().flex_1())
         .child(this.reportButton())
+        .children(this.updateButton())
         .child(this.button("settings", "⚙", (cx) => this.openSettings(cx)))
         .child(this.button("reload", "↻", (cx) => this.reload(cx))),
     );

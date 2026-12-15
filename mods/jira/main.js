@@ -1,7 +1,7 @@
 // src/main.ts
 import { View, div } from "gpui-kit";
 import { Input, InputState, Textarea, TextareaState, TextView, h_flex, v_flex } from "gpui-base";
-import { exec as exec3, hc, knownAgents, nextCommand, notify, panes, pickFolder, readTextFile as readTextFile3, run, settings, spaces, terminals } from "herdr";
+import { checking, exec as exec4, hc, knownAgents, nextCommand, notify, panes, pickFolder, readTextFile as readTextFile3, run, settings, spaces, terminals } from "herdr";
 
 // src/fields.ts
 function renderGeneric(value) {
@@ -68,8 +68,8 @@ var plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 function renderDev(dev) {
   if (!dev) return "";
   const first = dev.prs ? plural(dev.prs, "PR") + (dev.prState ? ` ${dev.prState.toLowerCase()}` : "") : dev.branches ? plural(dev.branches, "branch", "branches") : "";
-  const parts = [first, dev.commits ? plural(dev.commits, "commit") : ""].filter(Boolean);
-  return parts.length ? `\u2442 ${parts.join(" \xB7 ")}` : "";
+  const parts2 = [first, dev.commits ? plural(dev.commits, "commit") : ""].filter(Boolean);
+  return parts2.length ? `\u2442 ${parts2.join(" \xB7 ")}` : "";
 }
 function mayHaveDev(card) {
   const v = card.fields.customfield_10000;
@@ -181,10 +181,10 @@ async function findSkills(roots, fs) {
 // src/agent.ts
 var HEADER_FIELDS = /* @__PURE__ */ new Set(["key", "summary"]);
 function buildTask(card, site, context, prompt, extra, skills = []) {
-  const parts = [prompt.trim(), skillsSection(skills)];
+  const parts2 = [prompt.trim(), skillsSection(skills)];
   let group = [`Jira issue ${card.key}: ${renderField("summary", card)}`, `Link: ${site}/browse/${card.key}`];
   const flush = () => {
-    if (group.length > 0) parts.push(group.join("\n"));
+    if (group.length > 0) parts2.push(group.join("\n"));
     group = [];
   };
   for (const id of context) {
@@ -193,14 +193,14 @@ function buildTask(card, site, context, prompt, extra, skills = []) {
       const description = descriptionOf(card).trim();
       if (description) {
         flush();
-        parts.push(`Description:
+        parts2.push(`Description:
 ${description}`);
       }
     } else if (id === "comment") {
       const comments = commentsOf(card).map((c) => `- ${c.author} (${c.created}): ${c.body}`);
       if (comments.length > 0) {
         flush();
-        parts.push(`Comments:
+        parts2.push(`Comments:
 ${comments.join("\n")}`);
       }
     } else {
@@ -209,8 +209,8 @@ ${comments.join("\n")}`);
     }
   }
   flush();
-  parts.push(extra.trim());
-  return parts.filter(Boolean).join("\n\n");
+  parts2.push(extra.trim());
+  return parts2.filter(Boolean).join("\n\n");
 }
 var URGENCY = [null, "idle", "working", "done", "blocked"];
 var text = (v) => typeof v === "string" ? v : "";
@@ -627,8 +627,8 @@ var JiraClient = class {
   // Pull requests and branches from each instance in `instances`, one call per instance and data type.
   async devDetail(issueId, instances) {
     const calls = instances.flatMap((applicationType) => ["pullrequest", "branch"].map((dataType) => this.request("GET", "/rest/dev-status/latest/issue/detail", { issueId, applicationType, dataType }).then(parseDevDetail)));
-    const parts = await Promise.all(calls);
-    return { pullRequests: parts.flatMap((p) => p.pullRequests), branches: parts.flatMap((p) => p.branches) };
+    const parts2 = await Promise.all(calls);
+    return { pullRequests: parts2.flatMap((p) => p.pullRequests), branches: parts2.flatMap((p) => p.branches) };
   }
   async transitions(key) {
     const r = await this.request("GET", `/rest/api/3/issue/${encodeURIComponent(key)}/transitions`);
@@ -659,6 +659,85 @@ var JiraClient = class {
     return (await this.authArgs)[0] === "-K" ? "curl-config" : "argv";
   }
 };
+
+// src/update.ts
+import { appHome as appHome2, exec as exec3 } from "herdr";
+
+// package.json
+var version = "0.0.2";
+
+// src/update.ts
+var VERSION = version;
+var REPO = "noahhhx/herdr-jira";
+var CACHE_KEY = "jira.latestRelease";
+var CACHE_MS = 6 * 3600 * 1e3;
+var FAILURE_MS = 10 * 60 * 1e3;
+function parts(v) {
+  const m = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(v.trim());
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+}
+function newer(latest, current) {
+  const a = parts(latest);
+  const b = parts(current);
+  if (!a || !b) return false;
+  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] > b[i];
+  return false;
+}
+async function latestVersion() {
+  const now = Date.now();
+  try {
+    const c = JSON.parse(localStorage.getItem(CACHE_KEY) ?? "null");
+    if (c && typeof c === "object") {
+      const { at, tag: tag2 } = c;
+      if (typeof at === "number" && now - at < (tag2 ? CACHE_MS : FAILURE_MS) && now >= at) return typeof tag2 === "string" ? tag2 : null;
+    }
+  } catch {
+  }
+  let tag = null;
+  try {
+    const r = await exec3("curl", ["-sS", "-o", "/dev/null", "--max-time", "10", "-w", "%{redirect_url}", `https://github.com/${REPO}/releases/latest`]);
+    const t = r.code === 0 ? /\/releases\/tag\/([^/?#]+)$/.exec(r.stdout.trim())?.[1] : void 0;
+    if (t && parts(t)) tag = t;
+  } catch {
+  }
+  localStorage.setItem(CACHE_KEY, JSON.stringify({ at: now, tag }));
+  return tag;
+}
+async function install(tag) {
+  if (!parts(tag)) throw new Error(`"${tag}" is not a release tag`);
+  const dir = appHome2() + "/mods/jira";
+  const temps = [];
+  try {
+    const staged = [];
+    for (const name of ["mod.json", "main.js"]) {
+      const made = await exec3("mktemp", [`${dir}/.${name}.XXXXXX`]);
+      const tmp = made.stdout.trim();
+      if (made.code !== 0 || !tmp) throw new Error(`couldn't create a temporary file in ${dir}: ${made.stderr.trim()}`);
+      temps.push(tmp);
+      await exec3("chmod", ["644", tmp]);
+      const got = await exec3("curl", ["-fsSL", "--max-time", "60", "-o", tmp, `https://raw.githubusercontent.com/${REPO}/${tag}/mods/jira/${name}`]);
+      if (got.code !== 0) throw new Error(`downloading ${name} at ${tag} failed: ${got.stderr.trim() || `curl exited ${got.code}`}`);
+      const size = await exec3("test", ["-s", tmp]);
+      if (size.code !== 0) throw new Error(`${name} at ${tag} downloaded empty`);
+      if (name === "mod.json") {
+        const text2 = await exec3("cat", [tmp]);
+        try {
+          JSON.parse(text2.stdout);
+        } catch {
+          throw new Error(`mod.json at ${tag} is not valid JSON`);
+        }
+      }
+      staged.push([tmp, `${dir}/${name}`]);
+    }
+    for (const [tmp, dest] of staged) {
+      const moved = await exec3("mv", ["-f", tmp, dest]);
+      if (moved.code !== 0) throw new Error(`couldn't replace ${dest}: ${moved.stderr.trim()}`);
+    }
+  } catch (e) {
+    if (temps.length) await exec3("rm", ["-f", ...temps]).catch(() => void 0);
+    throw e instanceof Error ? e : new Error(String(e));
+  }
+}
 
 // src/main.ts
 var LISTS = [
@@ -718,6 +797,7 @@ var remembered = (key) => {
 var Jira = class extends View {
   state = { kind: "loading", what: "Loading\u2026" };
   config = null;
+  upd = { kind: "current" };
   settings = null;
   // null = board view
   settingsGen = 0;
@@ -820,12 +900,17 @@ var Jira = class extends View {
     this.promptInput = TextareaState.new({ placeholder: "Sent before the issue in every task", rows: 4 });
     this.agentFolderInput = InputState.new({ placeholder: "~" });
     this.reload(cx);
+    if (!checking()) {
+      this.checkUpdate(cx);
+      cx.timer.every(6 * 3600 * 1e3, (acx) => this.checkUpdate(acx));
+    }
     cx.spawn(async (cx2) => {
       for (; ; ) {
         const raw = await nextCommand();
         const [cmd, key, dir] = raw.split(/[\s:]+/);
         const toggle = /^filter[\s:]+([^\s:]+)[\s:]+(.+)$/.exec(raw);
         if (cmd === "reload") this.reload(cx2);
+        else if (cmd === "update") this.runUpdate(cx2);
         else if (toggle) this.toggleFilter(cx2, toggle[1], toggle[2]);
         else if (cmd === "filter") this.filter = /* @__PURE__ */ new Map();
         else if (cmd === "sprint" && key) {
@@ -838,6 +923,43 @@ var Jira = class extends View {
         cx2.notify();
       }
     });
+  }
+  // Ask GitHub for the newest release; announce it once per tag.
+  checkUpdate(cx) {
+    cx.spawn(async (cx2) => {
+      const tag = await latestVersion();
+      if (!tag || !newer(tag, VERSION) || this.upd.kind === "installing") return;
+      this.upd = { kind: "available", tag };
+      cx2.notify();
+      if (localStorage.getItem("jira.updateNotified") !== tag) {
+        localStorage.setItem("jira.updateNotified", tag);
+        notify({ title: `herdr-jira ${tag} is available`, body: `You have v${VERSION}. Click to update.`, level: "info", action: { name: "jira.update" } });
+      }
+    });
+  }
+  runUpdate(cx) {
+    const u = this.upd;
+    if (u.kind !== "available" && u.kind !== "failed") return;
+    const tag = u.tag;
+    this.upd = { kind: "installing", tag };
+    cx.notify();
+    cx.spawn(async (cx2) => {
+      try {
+        await install(tag);
+        notify({ title: `herdr-jira updated to ${tag}`, body: "Herdr reloads the mod now.", level: "success" });
+      } catch (e) {
+        this.upd = { kind: "failed", tag, message: messageOf(e) };
+        notify({ title: `herdr-jira update to ${tag} failed`, body: messageOf(e), level: "error" });
+      }
+      cx2.notify();
+    });
+  }
+  updateButton() {
+    const u = this.upd;
+    if (u.kind === "current") return [];
+    const t = theme();
+    if (u.kind === "installing") return [div().id("update").px(8).py(3).rounded(6).flex_none().bg(t.raised).text_color(t.muted).child("Updating\u2026")];
+    return [this.button("update", u.kind === "failed" ? "\u2B06 Retry update" : `\u2B06 Update to ${u.tag}`, (cx) => this.runUpdate(cx)).bg(t.selected)];
   }
   set(cx, state) {
     this.state = state;
@@ -1078,14 +1200,14 @@ var Jira = class extends View {
     return findSkills(roots, {
       // fs/promises is sandboxed to Herdr's granted roots, so list through ls, as saveConfig does for mkdir
       list: async (dir) => {
-        const r = await exec3("ls", ["-1A", "--", dir]);
+        const r = await exec4("ls", ["-1A", "--", dir]);
         if (r.code !== 0) throw new Error(r.stderr.trim() || `ls exited ${r.code}`);
         return r.stdout.split("\n").filter(Boolean);
       },
       read: (path) => readTextFile3(path),
       // one process for all the links: ~/.claude/skills may point at ~/.agents/skills, or each skill at a repo
       resolve: async (paths) => {
-        const r = await exec3("realpath", ["-m", "--", ...paths]);
+        const r = await exec4("realpath", ["-m", "--", ...paths]);
         const lines = r.stdout.split("\n").filter(Boolean);
         return lines.length === paths.length ? lines : paths.slice();
       }
@@ -1202,8 +1324,8 @@ var Jira = class extends View {
   async startAgent(cx, o, remember = false) {
     const folder = expand(o.folder.trim()).replace(/(.)\/+$/, "$1");
     if (!folder.startsWith("/")) throw new Error(`The folder must be an absolute path (got "${folder}").`);
-    if ((await exec3("test", ["-d", folder])).code !== 0) throw new Error(`The folder doesn't exist: ${folder}`);
-    this.shell ??= (await exec3("sh", ["-c", 'printf %s "$SHELL"'])).stdout.trim() || "/bin/sh";
+    if ((await exec4("test", ["-d", folder])).code !== 0) throw new Error(`The folder doesn't exist: ${folder}`);
+    this.shell ??= (await exec4("sh", ["-c", 'printf %s "$SHELL"'])).stdout.trim() || "/bin/sh";
     const key = o.card.key;
     const tabId = newId("tb");
     const task = buildTask(o.card, this.site, o.context, this.config.agent.prompt, o.extra, o.skills);
@@ -1693,10 +1815,10 @@ var Jira = class extends View {
     const tracked = trackAgents(terminals(), this.site);
     if (s.kind === "loading") return root.child(div().text_color(t.muted).child(s.what));
     if (s.kind === "error") {
-      return root.child(div().text_color(t.blocked).font_semibold().child("Jira can't load")).child(div().text_color(t.foreground).child(s.message)).child(h_flex().gap(6).child(this.button("retry", "\u21BB Retry", (cx) => this.reload(cx))).child(this.button("settings", "\u2699", (cx) => this.openSettings(cx))).child(this.reportButton()));
+      return root.child(div().text_color(t.blocked).font_semibold().child("Jira can't load")).child(div().text_color(t.foreground).child(s.message)).child(h_flex().gap(6).child(this.button("retry", "\u21BB Retry", (cx) => this.reload(cx))).children(this.updateButton()).child(this.button("settings", "\u2699", (cx) => this.openSettings(cx))).child(this.reportButton()));
     }
     root.child(
-      h_flex().gap(6).items_center().children(s.boards.map((b) => chip(`board-${b.id}`, b.name, b.id === s.board.id, (cx) => this.selectBoard(cx, b)))).child(div().flex_1()).child(this.reportButton()).child(this.button("settings", "\u2699", (cx) => this.openSettings(cx))).child(this.button("reload", "\u21BB", (cx) => this.reload(cx)))
+      h_flex().gap(6).items_center().children(s.boards.map((b) => chip(`board-${b.id}`, b.name, b.id === s.board.id, (cx) => this.selectBoard(cx, b)))).child(div().flex_1()).child(this.reportButton()).children(this.updateButton()).child(this.button("settings", "\u2699", (cx) => this.openSettings(cx))).child(this.button("reload", "\u21BB", (cx) => this.reload(cx)))
     );
     if (s.board.type === "scrum") {
       root.child(
