@@ -9,10 +9,10 @@ import { exec, hc, knownAgents, nextCommand, notify, panes, pickFolder, readText
 import { buildTask, joinCommand, launchArgs, newId, spaceFor, splitCommand, trackAgents } from "./agent";
 import type { TrackedAgent } from "./agent";
 import { DEFAULT_CONFIG, expand, loadConfig, loadCredentials, locateConfig, parseConfig, saveConfig } from "./config";
-import type { AgentConfig, ColorsConfig, Config } from "./config";
+import { pickColorSpec, type AgentConfig, type ColorsConfig, type Config } from "./config";
 import { KNOWN_FIELDS, commentsOf, descriptionOf, filterValues, jiraFields, label, mayHaveDev, renderField, textToAdf } from "./fields";
 import { JiraClient } from "./jira";
-import type { Assignee, Board, Card, Column, DevDetail, DevSummary, PrState, Sprint } from "./jira";
+import type { Assignee, Board, Card, Column, DevDetail, DevSummary, PrState, Sprint, StatusInfo } from "./jira";
 import { findSkills, defaultSelection } from "./skills";
 import type { Skill } from "./skills";
 import { theme, type ThemeColor } from "./theme";
@@ -22,6 +22,7 @@ interface Ready {
   boards: Board[];
   board: Board;
   columns: Column[];
+  statuses: Map<string, StatusInfo>; // by status id
   sprints: Sprint[]; // empty unless the board is scrum
   picked: Sprint[]; // selected sprints in board order; empty unless the board is scrum
   cards: Card[];
@@ -36,6 +37,8 @@ interface Draft {
   detail: string[];
   filters: string[];
   context: string[];
+  colors: ColorsConfig; // config file only: carried from what was read, so Save keeps it
+  skills: AgentConfig["skills"]; // likewise
   available: Board[]; // every board of the project, fetched on open, so boards outside the config can be picked
   boardsError: string | null; // why `available` couldn't be fetched
   error: string | null;
@@ -113,16 +116,17 @@ const PRIORITY_TONE: Record<string, "blocked" | "working" | "accent"> = { Highes
 // A theme color at `alpha` opacity; theme colors are #rrggbb or #rrggbbaa.
 const tint = (c: Color, alpha: number): Color => `${c.slice(0, 7)}${Math.round(alpha * 255).toString(16).padStart(2, "0")}` as Color;
 const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join("");
-const statusInfo = (card: Card) => {
+// The status of a card: Jira's full status list by id, else the one the issue carries.
+const statusOf = (statuses: Map<string, StatusInfo>, card: Card): StatusInfo => {
+  const known = statuses.get(card.statusId);
+  if (known) return known;
   const status = card.fields.status as { name?: string; statusCategory?: { key?: string } } | undefined;
   return { name: status?.name ?? "", category: status?.statusCategory?.key ?? "new" };
 };
-// The color of a status: a per-name override (case-insensitive), else its category's. Theme names resolve now, so a theme switch applies.
-// null means "none": no color. One resolver feeds the column header, the card stripe and the detail pill.
-const resolveColor = (colors: ColorsConfig, name: string, category: string): Color | null => {
-  const lc = name.toLowerCase();
-  const byName = Object.entries(colors.statuses).find(([n]) => n.toLowerCase() === lc)?.[1];
-  const spec = byName ?? colors.categories[category as keyof ColorsConfig["categories"]] ?? colors.categories.new;
+// The color of a status; theme names resolve now, so a theme switch applies. null means "none".
+// One resolver feeds the column header, the card stripe and the detail pill.
+const resolveColor = (colors: ColorsConfig, status: StatusInfo): Color | null => {
+  const spec = pickColorSpec(colors, status.name, status.category);
   return spec === "none" ? null : spec.startsWith("#") ? (spec as Color) : theme()[spec as ThemeColor];
 };
 const caption = (text: string) => div().text_size(11).font_semibold().text_color(theme().dim).child(text.toUpperCase());
@@ -339,7 +343,8 @@ export default class Jira extends View {
 
   private async loadBoard(boards: Board[], board: Board, gen: number): Promise<State | null> {
     const client = this.client!;
-    const { columns } = await client.boardConfiguration(board.id);
+    const [{ columns: listed }, statuses] = await Promise.all([client.boardConfiguration(board.id), client.statuses()]);
+    const columns = listed.map((c) => ({ ...c, status: statuses.get(c.statusIds[0] ?? "") }));
     const sprints = board.type === "scrum" ? await client.sprints(board.id) : [];
     const wanted = rememberedIds(this.lastSprint());
     let picked = sprints.filter((s) => wanted.includes(s.id));
@@ -347,7 +352,7 @@ export default class Jira extends View {
     if (gen !== this.gen) return null;
     localStorage.setItem(this.lastBoard(), String(board.id));
     const cards = board.type === "scrum" && !picked.length ? [] : await client.issues(board, picked, this.boardFields());
-    return { kind: "ready", boards, board, columns, sprints, picked, cards, notice: null };
+    return { kind: "ready", boards, board, columns, statuses, sprints, picked, cards, notice: null };
   }
 
   private draft(cx: Context, patch: Partial<Draft>, g = this.settingsGen) {
@@ -377,7 +382,7 @@ export default class Jira extends View {
       this.agentFolderInput.set_value(config.agent.folder);
       this.refreshAgents(cx);
       for (const [list] of LISTS) this.fieldInput[list].set_value("");
-      this.settings = { boards: config.boards, card: config.card, detail: config.detail, filters: config.filters, context: config.agent.context, available: [], boardsError: null, error, saving: false };
+      this.settings = { boards: config.boards, card: config.card, detail: config.detail, filters: config.filters, context: config.agent.context, colors: config.colors, skills: config.agent.skills, available: [], boardsError: null, error, saving: false };
       cx.notify();
       try {
         const creds = await loadCredentials(config);
@@ -397,7 +402,7 @@ export default class Jira extends View {
     this.draft(cx, { saving: true, error: null });
     cx.spawn(async (cx) => {
       try {
-        await saveConfig(snapshot, { credentials: this.credsInput.value().trim(), boards: d.boards, card: d.card, detail: d.detail, filters: d.filters, colors: this.config!.colors, agent: this.agentDraft(d) });
+        await saveConfig(snapshot, { credentials: this.credsInput.value().trim(), boards: d.boards, card: d.card, detail: d.detail, filters: d.filters, colors: d.colors, agent: this.agentDraft(d) });
         if (g === this.settingsGen) this.closeSettings(cx);
         this.reload(cx);
       } catch (e) {
@@ -413,7 +418,7 @@ export default class Jira extends View {
       prompt: this.promptInput.value().trim(),
       folder: this.agentFolderInput.value().trim(),
       context: d.context,
-      skills: this.config?.agent.skills ?? DEFAULT_CONFIG.agent.skills, // config file only: the panel keeps what is there
+      skills: d.skills,
     };
   }
 
@@ -956,7 +961,7 @@ export default class Jira extends View {
     const field = (id: string) => (card && this.config!.detail.includes(id) ? renderField(id, card) : "");
     const type = field("issuetype");
     const status = field("status");
-    const tone = (card && resolveColor(this.config!.colors, statusInfo(card).name, statusInfo(card).category)) || t.muted;
+    const tone = (card && resolveColor(this.config!.colors, statusOf(this.ready()?.statuses ?? new Map(), card))) || t.muted;
     const stamps = [...FOOTER_FIELDS].map((id) => [label(id), field(id)]).filter(([, s]) => s).map(([l, s]) => `${l} ${s}`);
     const open = h_flex().id("detail-open").gap(6).items_center().px(10).py(5).rounded(6).flex_none().cursor_pointer()
       .border_1().border_color(t.border).text_size(12).font_medium().text_color(t.foreground).hover((h) => h.bg(t.hover))
@@ -1471,18 +1476,10 @@ export default class Jira extends View {
       .child(this.cardList(index, cards.map((c) => this.card(s, c, index, tracked.get(c.key)))));
   }
 
-  // A column takes the color of its first status. The board configuration lists status ids only, so the name and
-  // category come from a card in that status (else any card in the column); an empty column goes by position.
-  private columnColor(s: Ready, col: Column, index: number): Color | null {
-    const card = s.cards.find((c) => c.statusId === col.statusIds[0]) ?? s.cards.find((c) => col.statusIds.includes(c.statusId));
-    if (card) return resolveColor(this.config!.colors, statusInfo(card).name, statusInfo(card).category);
-    return resolveColor(this.config!.colors, "", index === 0 ? "new" : index === s.columns.length - 1 ? "done" : "indeterminate");
-  }
-
   private header(s: Ready, col: Column, index: number, shown: number, total: number): Element {
     const t = theme();
     const count = shown === total ? `${shown}` : `${shown} / ${total}`;
-    const color = this.columnColor(s, col, index);
+    const color = col.status ? resolveColor(this.config!.colors, col.status) : null;
     if (!color) return div().text_color(t.muted).font_semibold().child(`${col.name} · ${count}`);
     return h_flex().gap(6).items_center().child(div().size(8).flex_none().rounded_full().bg(color))
       .child(div().text_color(color).font_semibold().child(col.name)).child(div().text_color(t.dim).child(count));
@@ -1518,7 +1515,7 @@ export default class Jira extends View {
     const t = theme();
     const shown = card.dev ? card : { ...card, dev: this.devSummaries.get(card.id) };
     const lines = this.config!.card.map((id) => ({ id, text: renderField(id, shown) })).filter((l) => l.text);
-    const stripe = resolveColor(this.config!.colors, statusInfo(card).name, statusInfo(card).category);
+    const stripe = resolveColor(this.config!.colors, statusOf(this.ready()?.statuses ?? new Map(), card));
     return v_flex().gap(2).p(8).rounded(6).bg(t.raised).border_1().border_color(t.border)
       .when(!!stripe, (e) => e.relative().overflow_hidden().pl(13).child(div().absolute().left(0).top(0).bottom(0).w(3).bg(stripe!)))
       .children(lines.map((l) => div().text_color(l.id === "summary" ? t.foreground : t.muted).child(l.text)));
