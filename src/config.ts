@@ -55,7 +55,7 @@ export const DEFAULT_CONFIG: Config = {
   boards: [],
   card: ["key", "summary", "assignee", "priority"],
   detail: ["summary", "status", "assignee", "reporter", "priority", "issuetype", "labels", "created", "updated", "description", "comment"],
-  detailWidth: 85,
+  detailWidth: 75,
   filters: ["assignee"],
   colors: { categories: { new: "accent", indeterminate: "working", done: "ansi2" }, statuses: {} },
   agent: { command: ["pi"], prompt: "", folder: "~", context: ["issuetype", "status", "priority", "labels", "description", "comment"], skills: { global: ["~/.claude/skills", "~/.agents/skills"], local: [".claude/skills", ".agents/skills"], default: [] } },
