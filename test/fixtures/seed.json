@@ -223,7 +223,31 @@
       ],
       "created": "2026-03-01T09:00:00.000+0000",
       "updated": "2026-03-01T10:00:00.000+0000",
-      "sprint": 1
+      "sprint": 1,
+      "dev": {
+        "instance": "stash",
+        "commits": 11,
+        "pullRequests": [
+          {
+            "id": "#42",
+            "name": "Add CI workflow",
+            "url": "https://git.example.com/projects/DEMO/repos/app/pull-requests/42",
+            "status": "MERGED",
+            "source": "feature/DEMO-1-ci",
+            "destination": "main",
+            "author": "Fake Tester",
+            "repo": "app"
+          }
+        ],
+        "branches": [
+          {
+            "name": "feature/DEMO-1-ci",
+            "url": "https://git.example.com/projects/DEMO/repos/app/browse?at=refs%2Fheads%2Ffeature%2FDEMO-1-ci",
+            "repo": "app",
+            "repoUrl": "https://git.example.com/projects/DEMO/repos/app"
+          }
+        ]
+      }
     },
     {
       "id": "10002",
@@ -254,7 +278,24 @@
       ],
       "created": "2026-03-02T09:00:00.000+0000",
       "updated": "2026-03-02T10:00:00.000+0000",
-      "sprint": 1
+      "sprint": 1,
+      "dev": {
+        "instance": "stash",
+        "commits": 2,
+        "pullRequests": [
+          {
+            "id": "#57",
+            "name": "Fix crash on empty password",
+            "url": "https://git.example.com/projects/DEMO/repos/app/pull-requests/57",
+            "status": "OPEN",
+            "source": "bugfix/DEMO-2-login",
+            "destination": "main",
+            "author": "Fake Tester",
+            "repo": "app"
+          }
+        ],
+        "branches": []
+      }
     },
     {
       "id": "10003",

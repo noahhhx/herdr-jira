@@ -20,9 +20,37 @@ export interface Sprint {
   state: string;
 }
 export interface Card {
+  id: string; // Jira's numeric issue id; the dev-status endpoints take it, not the key
   key: string;
   statusId: string;
   fields: Record<string, unknown>;
+  dev?: DevSummary; // filled in after the board renders, when the card shows development info
+}
+export type PrState = "OPEN" | "MERGED" | "DECLINED";
+// What Jira's Development panel counts for an issue.
+export interface DevSummary {
+  prs: number;
+  prState: PrState | null; // the overall state of its pull requests
+  branches: number;
+  commits: number;
+  instances: string[]; // the applicationTypes (stash, github, ...) that hold any of it
+}
+export interface PullRequest {
+  title: string;
+  status: PrState | null;
+  source: string;
+  destination: string;
+  url: string;
+  repo: string;
+}
+export interface Branch {
+  name: string;
+  repo: string;
+  url: string;
+}
+export interface DevDetail {
+  pullRequests: PullRequest[];
+  branches: Branch[];
 }
 export interface Assignee {
   accountId: string;
@@ -46,6 +74,36 @@ export interface IssueEdit {
 }
 
 export class JiraError extends Error {}
+
+const count = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
+const str = (v: unknown): string => (typeof v === "string" ? v : "");
+const obj = (v: unknown): Record<string, any> => (typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, any>) : {}); // eslint-disable-line
+const prState = (v: unknown): PrState | null => (v === "OPEN" || v === "MERGED" || v === "DECLINED" ? v : null);
+
+// Jira's dev-status summary, which no spec documents, as typed counts; anything missing or malformed is zero or null.
+export function parseDevSummary(json: unknown): DevSummary {
+  const s = obj(obj(json).summary);
+  const instances = new Set<string>();
+  for (const k of ["pullrequest", "branch", "repository"]) for (const [name, v] of Object.entries(obj(obj(s[k]).byInstanceType))) if (count(obj(v).count)) instances.add(name);
+  const pr = obj(s.pullrequest).overall;
+  const prs = count(obj(pr).count);
+  return { prs, prState: prs ? prState(obj(pr).state) : null, branches: count(obj(obj(s.branch).overall).count), commits: count(obj(obj(s.repository).overall).count), instances: [...instances] };
+}
+
+// One dev-status detail response (an entry per connected instance) as pull requests and branches.
+export function parseDevDetail(json: unknown): DevDetail {
+  const out: DevDetail = { pullRequests: [], branches: [] };
+  const detail = obj(json).detail;
+  for (const d of Array.isArray(detail) ? detail : []) {
+    for (const p of Array.isArray(obj(d).pullRequests) ? obj(d).pullRequests : []) {
+      out.pullRequests.push({ title: str(obj(p).name) || str(obj(p).id), status: prState(obj(p).status), source: str(obj(obj(p).source).branch), destination: str(obj(obj(p).destination).branch), url: str(obj(p).url), repo: str(obj(p).repositoryName) });
+    }
+    for (const b of Array.isArray(obj(d).branches) ? obj(d).branches : []) {
+      out.branches.push({ name: str(obj(b).name), repo: str(obj(obj(b).repository).name), url: str(obj(b).url) || str(obj(obj(b).repository).url) });
+    }
+  }
+  return out;
+}
 
 type Json = any; // eslint-disable-line -- Jira's bodies are validated by the fields we read
 
@@ -143,11 +201,24 @@ export class JiraClient {
   }
 
   private toCard(i: Json): Card {
-    return { key: String(i.key), statusId: String(i.fields?.status?.id ?? ""), fields: i.fields ?? {} };
+    return { id: String(i.id ?? ""), key: String(i.key), statusId: String(i.fields?.status?.id ?? ""), fields: i.fields ?? {} };
   }
 
   async issue(key: string, fields: string[]): Promise<Card> {
     return this.toCard(await this.request("GET", `/rest/api/3/issue/${encodeURIComponent(key)}`, { fields: fields.join(",") }));
+  }
+
+  // Jira's undocumented dev-status endpoints (the Development panel); they take the numeric issue id.
+  async devSummary(issueId: string): Promise<DevSummary> {
+    return parseDevSummary(await this.request("GET", "/rest/dev-status/latest/issue/summary", { issueId }));
+  }
+
+  // Pull requests and branches from each instance in `instances`, one call per instance and data type.
+  async devDetail(issueId: string, instances: string[]): Promise<DevDetail> {
+    const calls = instances.flatMap((applicationType) => (["pullrequest", "branch"] as const).map((dataType) =>
+      this.request("GET", "/rest/dev-status/latest/issue/detail", { issueId, applicationType, dataType }).then(parseDevDetail)));
+    const parts = await Promise.all(calls);
+    return { pullRequests: parts.flatMap((p) => p.pullRequests), branches: parts.flatMap((p) => p.branches) };
   }
 
   async transitions(key: string): Promise<Transition[]> {
