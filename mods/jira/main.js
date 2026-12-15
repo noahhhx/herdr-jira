@@ -680,7 +680,7 @@ var Jira = class extends View {
       this.devWorkers++;
       const epoch = this.devEpoch;
       cx.spawn(async (cx2) => {
-        for (let c = this.devQueue.shift(); c; c = this.devQueue.shift()) {
+        for (let c = epoch === this.devEpoch ? this.devQueue.shift() : void 0; c; c = epoch === this.devEpoch ? this.devQueue.shift() : void 0) {
           try {
             const dev = await client.devSummary(c.id);
             if (epoch === this.devEpoch) {
@@ -689,7 +689,7 @@ var Jira = class extends View {
             }
           } catch {
           }
-          this.devPending.delete(c.id);
+          if (epoch === this.devEpoch) this.devPending.delete(c.id);
         }
         this.devWorkers--;
       });

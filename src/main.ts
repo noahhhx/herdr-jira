@@ -259,7 +259,8 @@ export default class Jira extends View {
       this.devWorkers++;
       const epoch = this.devEpoch;
       cx.spawn(async (cx) => {
-        for (let c = this.devQueue.shift(); c; c = this.devQueue.shift()) {
+        // A worker from before a reload stops, so it neither takes the new queue's cards nor drops their results.
+        for (let c = epoch === this.devEpoch ? this.devQueue.shift() : undefined; c; c = epoch === this.devEpoch ? this.devQueue.shift() : undefined) {
           try {
             const dev = await client.devSummary(c.id);
             if (epoch === this.devEpoch) {
@@ -269,7 +270,7 @@ export default class Jira extends View {
           } catch {
             // no badge
           }
-          this.devPending.delete(c.id);
+          if (epoch === this.devEpoch) this.devPending.delete(c.id);
         }
         this.devWorkers--;
       });
