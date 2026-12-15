@@ -1,6 +1,6 @@
 // src/main.ts
 import { View, div } from "gpui-kit";
-import { Input, InputState, Textarea, TextareaState, h_flex, v_flex } from "gpui-base";
+import { Input, InputState, Textarea, TextareaState, TextView, h_flex, v_flex } from "gpui-base";
 import { exec as exec3, hc, knownAgents, nextCommand, notify, panes, pickFolder, readTextFile as readTextFile3, run, settings, spaces, terminals } from "herdr";
 
 // src/fields.ts
@@ -692,7 +692,8 @@ var resolveColor = (colors, status) => {
   return spec === "none" ? null : spec.startsWith("#") ? spec : theme()[spec];
 };
 var caption = (text2) => div().text_size(11).font_semibold().text_color(theme().dim).child(text2.toUpperCase());
-var paragraphs = (text2) => v_flex().gap(10).text_color(theme().foreground).line_height(1.6).children(text2.split(/\n{2,}/).map((p) => div().child(p)));
+var escapeHtml = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+var paragraphs = (id, text2) => div().w_full().min_w_0().text_color(theme().foreground).line_height(1.6).child(TextView.html(`text-${id}`, text2.split(/\n{2,}/).map((p) => `<p>${escapeHtml(p).replace(/\n/g, "<br>")}</p>`).join("")).selectable(true));
 var avatar = (name, size) => {
   const t = theme();
   const hue = t[`ansi${1 + [...name].reduce((h, c) => Math.imul(h, 31) + c.charCodeAt(0) >>> 0, 7) % 6}`];
@@ -1369,7 +1370,7 @@ var Jira = class extends View {
     const busy = d.pending !== null;
     const editing = d.editing === "description";
     const edit = div().id("description-edit").px(8).py(2).rounded(4).flex_none().text_size(12).font_medium().text_color(t.muted).when(busy, (e) => e.opacity(0.5)).when(!busy, (e) => e.cursor_pointer().hover((h) => h.bg(t.hover).text_color(t.foreground)).on_click((_, cx) => this.editDescription(cx, card))).child("Edit");
-    return v_flex().gap(10).child(h_flex().gap(8).items_center().child(caption(label("description"))).when(!editing, (e) => e.child(edit))).child(editing ? v_flex().gap(8).child(this.textArea(this.descriptionInput, busy)).child(h_flex().gap(8).justify_end().child(this.actionButton("description-cancel", "Cancel", false, busy, (cx) => this.cancelEdit(cx))).child(this.actionButton("description-save", "Save", true, busy, (cx) => this.mutate(cx, { kind: "description", text: this.descriptionInput.value() })))) : text2 ? paragraphs(text2) : div().text_color(t.dim).child("No description"));
+    return v_flex().gap(10).child(h_flex().gap(8).items_center().child(caption(label("description"))).when(!editing, (e) => e.child(edit))).child(editing ? v_flex().gap(8).child(this.textArea(this.descriptionInput, busy)).child(h_flex().gap(8).justify_end().child(this.actionButton("description-cancel", "Cancel", false, busy, (cx) => this.cancelEdit(cx))).child(this.actionButton("description-save", "Save", true, busy, (cx) => this.mutate(cx, { kind: "description", text: this.descriptionInput.value() })))) : text2 ? paragraphs("description", text2) : div().text_color(t.dim).child("No description"));
   }
   // Comments oldest first; a line joins each avatar to the next, like a chat thread.
   commentThread(card, d) {
@@ -1378,7 +1379,7 @@ var Jira = class extends View {
     const comments = commentsOf(card);
     return v_flex().gap(14).child(h_flex().gap(8).items_center().child(caption("Comments")).child(div().px(6).rounded_full().bg(t.raised).text_size(11).font_semibold().text_color(t.muted).child(String(comments.length)))).child(v_flex().children(comments.map((c, i) => {
       const last = i === comments.length - 1;
-      return h_flex().gap(12).items_stretch().child(v_flex().items_center().flex_none().child(avatar(c.author, 28)).when(!last, (e) => e.child(div().w(1).flex_1().mt(6).mb(2).bg(t.border)))).child(v_flex().flex_1().min_w_0().gap(4).pt(4).when(!last, (e) => e.pb(20)).child(h_flex().gap(8).items_center().child(div().font_semibold().text_color(t.foreground).child(c.author)).child(div().text_size(12).text_color(t.dim).child(c.created))).child(paragraphs(c.body)));
+      return h_flex().gap(12).items_stretch().child(v_flex().items_center().flex_none().child(avatar(c.author, 28)).when(!last, (e) => e.child(div().w(1).flex_1().mt(6).mb(2).bg(t.border)))).child(v_flex().flex_1().min_w_0().gap(4).pt(4).when(!last, (e) => e.pb(20)).child(h_flex().gap(8).items_center().child(div().font_semibold().text_color(t.foreground).child(c.author)).child(div().text_size(12).text_color(t.dim).child(c.created))).child(paragraphs(`comment-${i}`, c.body)));
     }))).child(v_flex().gap(8).child(this.textArea(this.commentInput, busy)).child(h_flex().justify_end().child(this.actionButton("comment-add", "Comment", true, busy, (cx) => this.mutate(cx, { kind: "comment", text: this.commentInput.value() })))));
   }
   // Pull requests, then branches, each opening in the browser.
@@ -1409,7 +1410,7 @@ var Jira = class extends View {
     const props = fields.filter((r) => !LONG_FIELDS.has(r.id));
     const sections = [
       ...props.length ? [h_flex().flex_wrap().gap_y(18).children(props.map((r) => v_flex().w(r.id === "labels" ? "100%" : "50%").pr(16).gap(6).child(caption(label(r.id))).child(r.id === "labels" ? this.labelsEditor(card, d) : r.id === "assignee" ? this.assigneeEditor(card, d, r.text) : this.detailValue(r.id, r.text))))] : [],
-      ...fields.filter((r) => LONG_FIELDS.has(r.id)).map((r) => r.id === "comment" ? this.commentThread(card, d) : r.id === "development" ? this.devSection(d.dev) : r.id === "description" ? this.descriptionSection(card, d, r.text) : v_flex().gap(10).child(caption(label(r.id))).child(paragraphs(r.text)))
+      ...fields.filter((r) => LONG_FIELDS.has(r.id)).map((r) => r.id === "comment" ? this.commentThread(card, d) : r.id === "development" ? this.devSection(d.dev) : r.id === "description" ? this.descriptionSection(card, d, r.text) : v_flex().gap(10).child(caption(label(r.id))).child(paragraphs(r.id, r.text)))
     ];
     return v_flex().gap(20).children(sections.map((s, i) => i ? s.pt(20).border_t_1().border_color(t.border) : s));
   }

@@ -4,7 +4,7 @@
 
 import { View, div } from "gpui-kit";
 import type { Color, Context, Task, Element, FocusHandle, Point, Size } from "gpui-kit";
-import { Input, InputState, Textarea, TextareaState, h_flex, v_flex } from "gpui-base";
+import { Input, InputState, Textarea, TextareaState, TextView, h_flex, v_flex } from "gpui-base";
 import { exec, hc, knownAgents, nextCommand, notify, panes, pickFolder, readTextFile, run, settings, spaces, terminals } from "herdr";
 import { buildTask, joinCommand, launchArgs, newId, spaceFor, splitCommand, trackAgents } from "./agent";
 import type { TrackedAgent } from "./agent";
@@ -131,8 +131,9 @@ const resolveColor = (colors: ColorsConfig, status: StatusInfo): Color | null =>
   return spec === "none" ? null : spec.startsWith("#") ? (spec as Color) : theme()[spec as ThemeColor];
 };
 const caption = (text: string) => div().text_size(11).font_semibold().text_color(theme().dim).child(text.toUpperCase());
-const paragraphs = (text: string) => v_flex().gap(10).text_color(theme().foreground).line_height(1.6)
-  .children(text.split(/\n{2,}/).map((p) => div().child(p)));
+const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const paragraphs = (id: string, text: string) => div().w_full().min_w_0().text_color(theme().foreground).line_height(1.6)
+  .child(TextView.html(`text-${id}`, text.split(/\n{2,}/).map((p) => `<p>${escapeHtml(p).replace(/\n/g, "<br>")}</p>`).join("")).selectable(true));
 // Initials on a color picked from the name, so one person is one color everywhere.
 const avatar = (name: string, size: number) => {
   const t = theme();
@@ -870,7 +871,7 @@ export default class Jira extends View {
           .child(h_flex().gap(8).justify_end()
             .child(this.actionButton("description-cancel", "Cancel", false, busy, (cx) => this.cancelEdit(cx)))
             .child(this.actionButton("description-save", "Save", true, busy, (cx) => this.mutate(cx, { kind: "description", text: this.descriptionInput.value() }))))
-        : text ? paragraphs(text) : div().text_color(t.dim).child("No description"));
+        : text ? paragraphs("description", text) : div().text_color(t.dim).child("No description"));
   }
 
   // Comments oldest first; a line joins each avatar to the next, like a chat thread.
@@ -890,7 +891,7 @@ export default class Jira extends View {
             .child(h_flex().gap(8).items_center()
               .child(div().font_semibold().text_color(t.foreground).child(c.author))
               .child(div().text_size(12).text_color(t.dim).child(c.created)))
-            .child(paragraphs(c.body)));
+            .child(paragraphs(`comment-${i}`, c.body)));
       })))
       .child(v_flex().gap(8)
         .child(this.textArea(this.commentInput, busy))
@@ -948,7 +949,7 @@ export default class Jira extends View {
           ? this.devSection(d.dev!)
           : r.id === "description"
           ? this.descriptionSection(card, d, r.text)
-          : v_flex().gap(10).child(caption(label(r.id))).child(paragraphs(r.text))),
+          : v_flex().gap(10).child(caption(label(r.id))).child(paragraphs(r.id, r.text))),
     ];
     return v_flex().gap(20).children(sections.map((s, i) => (i ? s.pt(20).border_t_1().border_color(t.border) : s)));
   }
