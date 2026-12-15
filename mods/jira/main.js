@@ -721,6 +721,8 @@ var Jira = class extends View {
   // null = board view
   settingsGen = 0;
   // bumped by every open/close; async work from an older panel is dropped
+  openSections = /* @__PURE__ */ new Set();
+  // titles of the expanded settings cards; the rest show only their header
   snapshot = null;
   // the file the draft was read from
   credsInput;
@@ -1527,10 +1529,15 @@ var Jira = class extends View {
     };
     return v_flex().gap(6).child(caption("Skills")).children(body());
   }
-  // A card section: title, muted description, then the body.
+  // A card section: a header that collapses it (title, muted description), then the body while open.
   section(title, desc, ...body) {
     const t = theme();
-    return v_flex().w_full().bg(t.raised).border_1().border_color(t.border).rounded(10).p(16).gap(12).child(v_flex().gap(2).child(div().text_size(14).font_semibold().text_color(t.foreground).child(title)).child(div().text_size(12).text_color(t.muted).child(desc))).children(body);
+    const open = this.openSections.has(title);
+    const toggle = (cx) => {
+      if (!this.openSections.delete(title)) this.openSections.add(title);
+      cx.notify();
+    };
+    return v_flex().w_full().bg(t.raised).border_1().border_color(t.border).rounded(10).p(16).gap(12).child(h_flex().id(`section-${title}`).gap(10).items_center().cursor_pointer().on_click((_, cx) => toggle(cx)).child(div().w(12).flex_none().text_color(t.muted).child(open ? "\u25BE" : "\u25B8")).child(v_flex().flex_1().min_w_0().gap(2).child(div().text_size(14).font_semibold().text_color(t.foreground).child(title)).child(div().text_size(12).text_color(t.muted).child(desc)))).when(open, (e) => e.children(body));
   }
   // One reorderable list of field ids, bound to a config key.
   fieldSection(d, list, title, desc) {

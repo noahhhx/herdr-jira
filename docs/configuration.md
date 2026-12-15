@@ -1,6 +1,7 @@
 # Configure herdr-jira
 
-Press ⚙ on the board to edit the settings in a panel. **Save** writes
+Press ⚙ on the board to edit the settings in a panel. Each section starts
+closed; click its header to open or close it. **Save** writes
 `~/.config/herdr-jira/config.json` and reloads the board. It refuses to save if
 the file changed on disk after you opened the panel. You can also edit the file
 yourself. Every key is optional, and these are the defaults:
