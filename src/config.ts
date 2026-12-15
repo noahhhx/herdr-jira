@@ -93,8 +93,8 @@ export function parseConfig(text: string | null, source: string): Config {
 }
 
 function parseColor(v: unknown, key: string, source: string): ColorSpec {
-  if (typeof v === "string" && (v === "none" || (THEME_COLORS as readonly string[]).includes(v) || /^#[0-9a-fA-F]{6}$/.test(v))) return v as ColorSpec;
-  throw new ConfigError(`${source}: "${key}" must be a Herdr theme color name (such as accent or ansi2), "#rrggbb", or "none"`);
+  if (typeof v === "string" && (v === "none" || (THEME_COLORS as readonly string[]).includes(v) || /^#(?:[0-9a-f]{6}|[0-9a-f]{8})$/i.test(v))) return v as ColorSpec;
+  throw new ConfigError(`${source}: "${key}" must be a Herdr theme color name (such as accent or ansi2), "#rrggbb", "#rrggbbaa", or "none"`);
 }
 
 function parseColors(raw: unknown, source: string): ColorsConfig {
@@ -115,8 +115,21 @@ function parseColors(raw: unknown, source: string): ColorsConfig {
   const categories = { ...d.categories };
   for (const k of Object.keys(cats) as (keyof ColorsConfig["categories"])[]) categories[k] = parseColor(cats[k], `colors.categories.${k}`, source);
   const statuses: Record<string, ColorSpec> = {};
-  for (const [name, v] of Object.entries(objectOf("statuses"))) statuses[name] = parseColor(v, `colors.statuses.${name}`, source);
+  const seen = new Map<string, string>();
+  for (const [name, v] of Object.entries(objectOf("statuses"))) {
+    const first = seen.get(name.toLowerCase());
+    if (first !== undefined) throw new ConfigError(`${source}: "colors.statuses.${first}" and "colors.statuses.${name}" name the same status (names are case-insensitive)`);
+    seen.set(name.toLowerCase(), name);
+    statuses[name] = parseColor(v, `colors.statuses.${name}`, source);
+  }
   return { categories, statuses };
+}
+
+// The spec for a status: a per-name entry (case-insensitive) beats its category's; an unknown category counts as "new".
+export function pickColorSpec(colors: ColorsConfig, name: string, category: string): ColorSpec {
+  const lc = name.toLowerCase();
+  const byName = Object.entries(colors.statuses).find(([n]) => n.toLowerCase() === lc)?.[1];
+  return byName ?? (Object.hasOwn(colors.categories, category) ? colors.categories[category as keyof ColorsConfig["categories"]] : colors.categories.new);
 }
 
 function parseAgent(raw: unknown, source: string): AgentConfig {
