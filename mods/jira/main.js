@@ -1,7 +1,7 @@
 // src/main.ts
 import { View, div } from "gpui-kit";
 import { Input, InputState, Textarea, TextareaState, h_flex, v_flex } from "gpui-base";
-import { exec as exec2, hc, knownAgents, nextCommand, notify, panes, pickFolder, run, settings, spaces, terminals } from "herdr";
+import { exec as exec3, hc, knownAgents, nextCommand, notify, panes, pickFolder, run, settings, spaces, terminals } from "herdr";
 
 // src/fields.ts
 function renderGeneric(value) {
@@ -223,8 +223,7 @@ var launchArgs = (l) => [
 ];
 
 // src/config.ts
-import { mkdir } from "fs/promises";
-import { appHome, home, readTextFile, writeTextFile } from "herdr";
+import { appHome, exec, home, readTextFile, writeTextFile } from "herdr";
 var DEFAULT_CONFIG = {
   credentials: "~/.config/herdr-jira/credentials.json",
   boards: [],
@@ -295,7 +294,8 @@ var serializeConfig = (c) => JSON.stringify({ credentials: c.credentials, boards
 async function saveConfig(loaded, next) {
   const text2 = serializeConfig(parseConfig(serializeConfig(next), loaded.path));
   try {
-    await mkdir(loaded.path.slice(0, loaded.path.lastIndexOf("/")), { recursive: true });
+    const made = await exec("mkdir", ["-p", loaded.path.slice(0, loaded.path.lastIndexOf("/"))]);
+    if (made.code !== 0) throw new Error(made.stderr.trim() || `mkdir exited ${made.code}`);
     await writeTextFile(loaded.path, text2, loaded.text);
   } catch (e) {
     throw new ConfigError(`can't write ${loaded.path} (${e.message}); if it changed on disk, reopen settings`);
@@ -315,7 +315,7 @@ async function loadCredentials(config) {
 }
 
 // src/jira.ts
-import { exec, writeTextFile as writeTextFile2, readTextFile as readTextFile2 } from "herdr";
+import { exec as exec2, writeTextFile as writeTextFile2, readTextFile as readTextFile2 } from "herdr";
 var JiraError = class extends Error {
 };
 var PAGE = 100;
@@ -330,15 +330,15 @@ var JiraClient = class {
     const { email, token } = this.creds;
     const basic = ["-u", `${email}:${token}`];
     try {
-      const uid = (await exec("id", ["-u"])).stdout.trim();
+      const uid = (await exec2("id", ["-u"])).stdout.trim();
       const dir = `/run/user/${uid}/herdr-jira`;
-      const made = await exec("mkdir", ["-p", "-m", "700", dir]);
+      const made = await exec2("mkdir", ["-p", "-m", "700", dir]);
       if (made.code !== 0) return basic;
       const file = `${dir}/curl-auth.conf`;
       const esc = (s) => s.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
       await writeTextFile2(file, `user = "${esc(`${email}:${token}`)}"
 `, await readTextFile2(file));
-      await exec("chmod", ["600", file]);
+      await exec2("chmod", ["600", file]);
       return ["-K", file];
     } catch {
       return basic;
@@ -351,7 +351,7 @@ var JiraClient = class {
     const url = this.creds.site + path + (qs ? "?" + qs : "");
     const args = ["-sS", ...auth, "-X", method, "-H", "Accept: application/json", "-w", "\n%{http_code}"];
     if (body !== void 0) args.push("-H", "Content-Type: application/json", "--data-binary", JSON.stringify(body));
-    const r = await exec("curl", [...args, url]);
+    const r = await exec2("curl", [...args, url]);
     if (r.code !== 0) throw new JiraError(`curl failed (${r.code}): ${r.stderr.trim() || "no output"}`);
     const nl = r.stdout.lastIndexOf("\n");
     const status = Number(r.stdout.slice(nl + 1));
@@ -847,8 +847,8 @@ var Jira = class extends View {
   async startAgent(cx, o) {
     const folder = expand(o.folder.trim()).replace(/(.)\/+$/, "$1");
     if (!folder.startsWith("/")) throw new Error(`The folder must be an absolute path (got "${folder}").`);
-    if ((await exec2("test", ["-d", folder])).code !== 0) throw new Error(`The folder doesn't exist: ${folder}`);
-    this.shell ??= (await exec2("sh", ["-c", 'printf %s "$SHELL"'])).stdout.trim() || "/bin/sh";
+    if ((await exec3("test", ["-d", folder])).code !== 0) throw new Error(`The folder doesn't exist: ${folder}`);
+    this.shell ??= (await exec3("sh", ["-c", 'printf %s "$SHELL"'])).stdout.trim() || "/bin/sh";
     const key = o.card.key;
     const tabId = newId("tb");
     const task = buildTask(o.card, this.site, o.context, this.config.agent.prompt, o.extra);

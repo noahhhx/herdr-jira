@@ -2,8 +2,7 @@
 // parsed at the boundary into typed values. A dev.json next to the installed
 // main.js (written by `scripts/dev-load --fake`) is read instead when present.
 
-import { mkdir } from "fs/promises";
-import { appHome, home, readTextFile, writeTextFile } from "herdr";
+import { appHome, exec, home, readTextFile, writeTextFile } from "herdr";
 
 // How "Send to agent" starts an agent: its argv (the task is appended as the last argument), text put before every task,
 // the folder it starts in unless one was used before, and the issue fields its task carries.
@@ -118,7 +117,9 @@ export const serializeConfig = (c: Config): string =>
 export async function saveConfig(loaded: { path: string; text: string | null }, next: Config): Promise<void> {
   const text = serializeConfig(parseConfig(serializeConfig(next), loaded.path));
   try {
-    await mkdir(loaded.path.slice(0, loaded.path.lastIndexOf("/")), { recursive: true });
+    // Herdr sandboxes fs/promises mkdir outside granted roots; a desktop mod can't get a grant, so shell out.
+    const made = await exec("mkdir", ["-p", loaded.path.slice(0, loaded.path.lastIndexOf("/"))]);
+    if (made.code !== 0) throw new Error(made.stderr.trim() || `mkdir exited ${made.code}`);
     await writeTextFile(loaded.path, text, loaded.text);
   } catch (e) {
     throw new ConfigError(`can't write ${loaded.path} (${(e as Error).message}); if it changed on disk, reopen settings`);
