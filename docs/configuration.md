@@ -34,10 +34,20 @@ yourself. Every key is optional, and these are the defaults:
 | `agent.context` | The issue fields that go into the agent's first message. |
 
 The fields are `key`, `summary`, `status`, `assignee`, `reporter`, `priority`,
-`issuetype`, `labels`, `created`, `updated`, `description`, and `comment`. On a
+`issuetype`, `labels`, `created`, `updated`, `description`, `comment`, and
+`development`. On a
 card, `comment` is the comment count. In the overlay, it is the comment thread,
 oldest first. Any other id, such as `customfield_10016`, is fetched from Jira and
-shown as plain text. A filter on a list field such as `labels` offers one chip
+shown as plain text.
+
+`development` is off by default. On a card it is a badge such as
+`⑂ 1 PR merged · 11 commits`, filled in after the board renders. In the overlay it
+is a section listing each pull request (status, `source → destination`, repo) and
+branch; click one to open it. It costs one extra request per card, skipped for
+issues Jira says have none, and uses Jira Cloud's undocumented dev-status
+endpoints.
+
+A filter on a list field such as `labels` offers one chip
 per value, and cards with no value count as `None`.
 
 In the settings panel, `agent.command` is one line. Whitespace separates the

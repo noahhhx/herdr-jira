@@ -79,4 +79,6 @@ user-visible behavior, then exactly four H2 sections in this order:
 - [Move a card](./move-card.md): `‹`/`›`, drag, and the Jira transition.
 - [Issue detail](./issue-detail.md): the overlay and its edits.
 - [Send to agent](./send-to-agent.md): the send dialog and starting an agent.
+- [Development info](./development.md): the badge on cards and the section in
+  the overlay.
 - [Settings](./settings.md): the settings panel and saving it.
