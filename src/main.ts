@@ -47,6 +47,7 @@ const LISTS: [FieldList, string, string][] = [
   ["filters", "Board filters", "Fields you can filter the board by."],
   ["context", "Agent context", "Fields of the issue put in the task sent to an agent, in this order. The dialog can untick them per task."],
 ];
+const ISSUES_URL = "https://github.com/noahhhx/herdr-jira/issues/new/choose";
 const CLICK_SLOP = 4; // px a press may move and still be a click
 
 // What is drawn over the board: one at a time, each with its own focus handle. (Settings replace the board itself.)
@@ -1026,13 +1027,14 @@ export default class Jira extends View {
       return root
         .child(div().text_color(t.blocked).font_semibold().child("Jira can't load"))
         .child(div().text_color(t.foreground).child(s.message))
-        .child(h_flex().gap(6).child(this.button("retry", "↻ Retry", (cx) => this.reload(cx))).child(this.button("settings", "⚙", (cx) => this.openSettings(cx))));
+        .child(h_flex().gap(6).child(this.button("retry", "↻ Retry", (cx) => this.reload(cx))).child(this.button("settings", "⚙", (cx) => this.openSettings(cx))).child(this.reportButton()));
     }
 
     root.child(
       h_flex().gap(6).items_center()
         .children(s.boards.map((b) => chip(`board-${b.id}`, b.name, b.id === s.board.id, (cx) => this.selectBoard(cx, b))))
         .child(div().flex_1())
+        .child(this.reportButton())
         .child(this.button("settings", "⚙", (cx) => this.openSettings(cx)))
         .child(this.button("reload", "↻", (cx) => this.reload(cx))),
     );
@@ -1105,6 +1107,10 @@ export default class Jira extends View {
     const t = theme();
     return div().id(id).px(8).py(3).rounded(6).cursor_pointer().flex_none().bg(t.raised).text_color(t.foreground)
       .hover((h) => h.bg(t.hover)).on_click((_, cx) => onClick(cx)).child(label);
+  }
+
+  private reportButton(): Element {
+    return this.button("report", "⚑ Report issue", (cx) => cx.open_url(ISSUES_URL));
   }
 
   private column(s: Ready, col: Column, index: number, tracked: Map<string, TrackedAgent>): Element {

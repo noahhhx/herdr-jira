@@ -440,6 +440,7 @@ var LISTS = [
   ["filters", "Board filters", "Fields you can filter the board by."],
   ["context", "Agent context", "Fields of the issue put in the task sent to an agent, in this order. The dialog can untick them per task."]
 ];
+var ISSUES_URL = "https://github.com/noahhhx/herdr-jira/issues/new/choose";
 var CLICK_SLOP = 4;
 var sameArgv = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 var CONTEXT_FIELDS = KNOWN_FIELDS.filter((id) => id !== "key" && id !== "summary");
@@ -1211,10 +1212,10 @@ var Jira = class extends View {
     const tracked = trackAgents(terminals(), this.site);
     if (s.kind === "loading") return root.child(div().text_color(t.muted).child(s.what));
     if (s.kind === "error") {
-      return root.child(div().text_color(t.blocked).font_semibold().child("Jira can't load")).child(div().text_color(t.foreground).child(s.message)).child(h_flex().gap(6).child(this.button("retry", "\u21BB Retry", (cx) => this.reload(cx))).child(this.button("settings", "\u2699", (cx) => this.openSettings(cx))));
+      return root.child(div().text_color(t.blocked).font_semibold().child("Jira can't load")).child(div().text_color(t.foreground).child(s.message)).child(h_flex().gap(6).child(this.button("retry", "\u21BB Retry", (cx) => this.reload(cx))).child(this.button("settings", "\u2699", (cx) => this.openSettings(cx))).child(this.reportButton()));
     }
     root.child(
-      h_flex().gap(6).items_center().children(s.boards.map((b) => chip(`board-${b.id}`, b.name, b.id === s.board.id, (cx) => this.selectBoard(cx, b)))).child(div().flex_1()).child(this.button("settings", "\u2699", (cx) => this.openSettings(cx))).child(this.button("reload", "\u21BB", (cx) => this.reload(cx)))
+      h_flex().gap(6).items_center().children(s.boards.map((b) => chip(`board-${b.id}`, b.name, b.id === s.board.id, (cx) => this.selectBoard(cx, b)))).child(div().flex_1()).child(this.reportButton()).child(this.button("settings", "\u2699", (cx) => this.openSettings(cx))).child(this.button("reload", "\u21BB", (cx) => this.reload(cx)))
     );
     if (s.board.type === "scrum") {
       root.child(
@@ -1279,6 +1280,9 @@ var Jira = class extends View {
   button(id, label2, onClick) {
     const t = theme();
     return div().id(id).px(8).py(3).rounded(6).cursor_pointer().flex_none().bg(t.raised).text_color(t.foreground).hover((h) => h.bg(t.hover)).on_click((_, cx) => onClick(cx)).child(label2);
+  }
+  reportButton() {
+    return this.button("report", "\u2691 Report issue", (cx) => cx.open_url(ISSUES_URL));
   }
   column(s, col, index, tracked) {
     const t = theme();

@@ -3,6 +3,10 @@
 Versions follow [Semantic Versioning](https://semver.org). 0.0.x releases are
 early previews; 0.1.0 will be the first polished one.
 
+## Unreleased
+
+- "⚑ Report issue" button next to settings, opening the GitHub issue chooser.
+
 ## [0.0.1] - 2026-12-14
 
 First release.

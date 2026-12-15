@@ -1,0 +1,40 @@
+name: Bug report
+description: Something in the Jira mod is broken or behaves unexpectedly.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you saw instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open the Jira tab
+        2. ...
+  - type: textarea
+    id: status
+    attributes:
+      label: Mod errors
+      description: Output of `herdr-app status`, if it lists an error for `jira`. Remove anything private.
+      render: text
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: herdr-jira version, `herdr-app --version`, and OS.
+      placeholder: herdr-jira 0.0.1, herdr-app 0.1.15, NixOS
+    validations:
+      required: true
+  - type: dropdown
+    id: jira
+    attributes:
+      label: Jira
+      options:
+        - Jira Cloud
+        - Jira Data Center / Server
+        - Not sure

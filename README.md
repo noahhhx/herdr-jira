@@ -4,7 +4,7 @@ A [herdr](https://github.com/topics/herdr) plugin for working with Jira so you c
 
 A bare board view: pick a board, pick a sprint, see its issues in the board's
 columns, and move an issue to another column by dragging its card, or to the neighbouring one with `‹` / `›`. `↻`
-reloads. Clicking a card opens an overlay with the issue's details; click outside it, `✕` or Esc closes it,
+reloads, and "⚑ Report issue" opens a new GitHub issue. Clicking a card opens an overlay with the issue's details; click outside it, `✕` or Esc closes it,
 and "Open in Jira" opens the issue in your browser. The last board and sprint are remembered.
 Right-click a card for a menu (open details, send to agent, show agent, open in Jira).
 Below the sprints, a filter row has one group of toggle chips per configured filter field (assignee by default):
