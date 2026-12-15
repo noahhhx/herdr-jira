@@ -5,7 +5,7 @@
 import { View, div } from "gpui-kit";
 import type { Color, Context, Task, Element, FocusHandle, Point, Size } from "gpui-kit";
 import { Input, InputState, Textarea, TextareaState, h_flex, v_flex } from "gpui-base";
-import { exec, hc, knownAgents, nextCommand, notify, panes, pickFolder, run, settings, spaces, terminals } from "herdr";
+import { exec, hc, knownAgents, nextCommand, notify, panes, pickFolder, readTextFile, run, settings, spaces, terminals } from "herdr";
 import { buildTask, joinCommand, launchArgs, newId, spaceFor, splitCommand, trackAgents } from "./agent";
 import type { TrackedAgent } from "./agent";
 import { DEFAULT_CONFIG, expand, loadConfig, loadCredentials, locateConfig, parseConfig, saveConfig } from "./config";
@@ -13,6 +13,8 @@ import type { AgentConfig, Config } from "./config";
 import { KNOWN_FIELDS, commentsOf, descriptionOf, filterValues, jiraFields, label, mayHaveDev, renderField, textToAdf } from "./fields";
 import { JiraClient } from "./jira";
 import type { Assignee, Board, Card, Column, DevDetail, DevSummary, PrState, Sprint } from "./jira";
+import { findSkills, defaultSelection } from "./skills";
+import type { Skill } from "./skills";
 import { theme } from "./theme";
 
 interface Ready {
@@ -90,6 +92,8 @@ interface Send {
   view: DetailView;
   context: Set<string>; // field ids whose values go into the task
   command: string[]; // the agent's argv
+  skills: Skill[] | null; // the skills found for the folder; null while scanning
+  selected: Set<string>; // SKILL.md paths of the chosen ones
   pending: boolean; // the agent is being started
   error: string | null;
 }
@@ -183,6 +187,8 @@ export default class Jira extends View {
   private agentFolderInput!: InputState;
   private menuFocus!: FocusHandle; // so Esc reaches the menu
   private sendGen = 0;
+  private skillsGen = 0; // bumped by every skill scan; a result from an older one is dropped
+  private scanned: string | null = null; // the folder the dialog's skills were last scanned for
   private sendFocus!: FocusHandle;
   private folderInput!: InputState;
   private extraInput!: TextareaState;
@@ -200,6 +206,7 @@ export default class Jira extends View {
     this.sendFocus = cx.focus_handle();
     this.menuFocus = cx.focus_handle();
     this.folderInput = InputState.new({ placeholder: "/path/to/project" });
+    this.folderInput.on("change", (_, cx) => this.scanSkills(cx)); // typed, Browse and recent chips all land here
     this.extraInput = TextareaState.new({ placeholder: "Anything the agent should know or do beyond the issue…", rows: 3 });
     this.commentInput = TextareaState.new({ placeholder: "Add a comment…", rows: 3 });
     this.descriptionInput = TextareaState.new({ placeholder: "Describe the issue…", rows: 8 });
@@ -399,6 +406,7 @@ export default class Jira extends View {
       prompt: this.promptInput.value().trim(),
       folder: this.agentFolderInput.value().trim(),
       context: d.context,
+      skills: this.config?.agent.skills ?? DEFAULT_CONFIG.agent.skills, // config file only: the panel keeps what is there
     };
   }
 
@@ -484,6 +492,60 @@ export default class Jira extends View {
     return [...new Set([...configured, ...rest])];
   }
 
+  // The folder as the agent will start in it: expanded, without trailing slashes.
+  private folderPath = (raw: string): string => expand(raw.trim()).replace(/(.)\/+$/, "$1");
+  private skillsKey = (folder: string) => `jira.agentSkills@${this.site}@${folder}`;
+
+  // Skills under the configured global folders, then (for an absolute folder) its own local ones.
+  private async skillsFor(folder: string): Promise<Skill[]> {
+    const c = this.config!.agent.skills;
+    const roots = [
+      ...c.global.map((dir) => ({ dir: expand(dir), group: "global" as const })),
+      ...(folder.startsWith("/") ? c.local.map((rel) => ({ dir: `${folder}/${rel.replace(/^\.?\/+/, "")}`, group: "local" as const })) : []),
+    ];
+    return findSkills(roots, {
+      // fs/promises is sandboxed to Herdr's granted roots, so list through ls, as saveConfig does for mkdir
+      list: async (dir) => {
+        const r = await exec("ls", ["-1A", "--", dir]);
+        if (r.code !== 0) throw new Error(r.stderr.trim() || `ls exited ${r.code}`);
+        return r.stdout.split("\n").filter(Boolean);
+      },
+      read: (path) => readTextFile(path),
+      // one process for all the links: ~/.claude/skills may point at ~/.agents/skills, or each skill at a repo
+      resolve: async (paths) => {
+        const r = await exec("realpath", ["-m", "--", ...paths]);
+        const lines = r.stdout.split("\n").filter(Boolean);
+        return lines.length === paths.length ? lines : paths.slice();
+      },
+    });
+  }
+
+  // What starts selected for a folder: what was chosen there last time (the skills still present), else the configured names.
+  private initialSelection(skills: readonly Skill[], folder: string): Set<string> {
+    try {
+      const saved: unknown = JSON.parse(localStorage.getItem(this.skillsKey(folder)) ?? "null");
+      if (Array.isArray(saved)) return new Set(skills.filter((s) => saved.includes(s.path)).map((s) => s.path));
+    } catch {
+      // unreadable memory: use the defaults
+    }
+    return defaultSelection(skills, this.config!.agent.skills.default);
+  }
+
+  // Look for skills again when the dialog's folder changes; a slower, older scan is dropped.
+  private scanSkills(cx: Context) {
+    const d = this.send;
+    if (!d || !this.config) return;
+    const folder = this.folderPath(this.folderInput.value());
+    if (folder === this.scanned) return;
+    this.scanned = folder;
+    const gen = ++this.skillsGen;
+    this.patchSend(cx, d.gen, { skills: null, selected: new Set() });
+    cx.spawn(async (cx) => {
+      const skills = await this.skillsFor(folder).catch(() => []);
+      if (gen === this.skillsGen) this.patchSend(cx, d.gen, { skills, selected: this.initialSelection(skills, folder) });
+    });
+  }
+
   private refreshAgents(cx: Context) {
     cx.spawn(async (cx) => {
       try {
@@ -500,8 +562,10 @@ export default class Jira extends View {
     const config = this.config;
     if (!client || !config || !this.ready()) return;
     const gen = ++this.sendGen;
-    this.overlay = { kind: "send", key, gen, view: { kind: "loading" }, context: new Set(config.agent.context), command: config.agent.command, pending: false, error: null };
+    this.overlay = { kind: "send", key, gen, view: { kind: "loading" }, context: new Set(config.agent.context), command: config.agent.command, skills: null, selected: new Set(), pending: false, error: null };
+    this.scanned = null;
     this.folderInput.set_value(this.defaultFolder());
+    this.scanSkills(cx);
     this.extraInput.set_value("");
     this.sendFocus.focus();
     this.refreshAgents(cx);
@@ -548,7 +612,7 @@ export default class Jira extends View {
     this.patchSend(cx, d.gen, { pending: true, error: null });
     cx.spawn(async (cx) => {
       try {
-        await this.startAgent(cx, { card, command: d.command, folder: this.folderInput.value(), context: this.contextOrder(d.context), extra: this.extraInput.value() });
+        await this.startAgent(cx, { card, command: d.command, folder: this.folderInput.value(), context: this.contextOrder(d.context), extra: this.extraInput.value(), skills: (d.skills ?? []).filter((s) => d.selected.has(s.path)) }, true);
         if (this.send?.gen === d.gen) this.closeSend(cx);
       } catch (e) {
         this.patchSend(cx, d.gen, { pending: false, error: messageOf(e) });
@@ -564,7 +628,10 @@ export default class Jira extends View {
     cx.spawn(async (cx) => {
       try {
         const card = await client.issue(key, this.agentFields());
-        await this.startAgent(cx, { card, command: config.agent.command, folder: this.defaultFolder(), context: config.agent.context, extra: "" });
+        const folder = this.defaultFolder();
+        const found = await this.skillsFor(this.folderPath(folder)).catch(() => []);
+        const chosen = this.initialSelection(found, this.folderPath(folder));
+        await this.startAgent(cx, { card, command: config.agent.command, folder, context: config.agent.context, extra: "", skills: found.filter((s) => chosen.has(s.path)) });
       } catch (e) {
         notify({ title: `Couldn't send ${key} to an agent`, body: messageOf(e), level: "error" });
       }
@@ -572,14 +639,14 @@ export default class Jira extends View {
   }
 
   // Start the agent in a new tab, in the space of that folder (a new space if none has it), and say where it is.
-  private async startAgent(cx: Context, o: { card: Card; command: string[]; folder: string; context: string[]; extra: string }): Promise<void> {
+  private async startAgent(cx: Context, o: { card: Card; command: string[]; folder: string; context: string[]; extra: string; skills: Skill[] }, remember = false): Promise<void> {
     const folder = expand(o.folder.trim()).replace(/(.)\/+$/, "$1");
     if (!folder.startsWith("/")) throw new Error(`The folder must be an absolute path (got "${folder}").`);
     if ((await exec("test", ["-d", folder])).code !== 0) throw new Error(`The folder doesn't exist: ${folder}`);
     this.shell ??= (await exec("sh", ["-c", 'printf %s "$SHELL"'])).stdout.trim() || "/bin/sh";
     const key = o.card.key;
     const tabId = newId("tb");
-    const task = buildTask(o.card, this.site, o.context, this.config!.agent.prompt, o.extra);
+    const task = buildTask(o.card, this.site, o.context, this.config!.agent.prompt, o.extra, o.skills);
     const spaceId = spaceFor(spaces(), panes(), folder) ?? newId("sp");
     const r = await hc(launchArgs({ folder, spaceId, tabId, key, site: this.site, shell: this.shell, command: o.command, task }));
     if (r.code !== 0) throw new Error(r.stderr.trim() || `hc run exited with ${r.code}`);
@@ -591,6 +658,7 @@ export default class Jira extends View {
       // keep going
     }
     localStorage.setItem(this.lastFolder(), folder);
+    if (remember) localStorage.setItem(this.skillsKey(folder), JSON.stringify(o.skills.map((s) => s.path)));
     localStorage.setItem(this.recentFolders(), JSON.stringify([folder, ...this.recent().filter((f) => f !== folder)].slice(0, RECENT_FOLDERS)));
     // Herdr makes the tab once it has seen the terminal's labels; name it after the issue when it has.
     for (let i = 0; i < 15 && !spaces().some((s) => s.tabs.some((t) => t.id === tabId)); i++) await cx.sleep(200);
@@ -994,6 +1062,7 @@ export default class Jira extends View {
           chip(`send-recent-${i}`, f, f === folder, (cx) => { this.folderInput.set_value(f); cx.notify(); })))] : [])))
       .child(row("Context", h_flex().gap(6).items_center().flex_wrap().children(contextIds.map((id) =>
         chip(`send-context-${id}`, label(id), d.context.has(id), (cx) => this.patchSend(cx, d.gen, { context: toggle(id) }))))))
+      .child(this.skillsRow(d))
       .child(row("Extra instructions", this.textArea(this.extraInput, d.pending)))
       .when(v.kind === "error", (e) => e.child(div().px(12).py(8).rounded(6).border_1().border_color(t.blocked).bg(tint(t.blocked, 0.08)).text_color(t.blocked)
         .child(v.kind === "error" ? v.message : "")));
@@ -1015,6 +1084,33 @@ export default class Jira extends View {
       .on_mouse_down("right", (_, cx) => cx.stop_propagation())
       .on_mouse_up("left", (_, cx) => cx.stop_propagation())
       .child(panel);
+  }
+
+  // The skills found for the folder, in two groups; a name in both groups carries its group, and the description is the tooltip.
+  private skillsRow(d: Send): Element {
+    const t = theme();
+    const skills = d.skills;
+    const body = (): Element[] => {
+      if (skills === null) return [div().text_color(t.dim).child("Looking for skills…")];
+      if (skills.length === 0) return [div().text_color(t.dim).child("No skills found in the configured folders.")];
+      const toggle = (path: string) => {
+        const next = new Set(d.selected);
+        if (!next.delete(path)) next.add(path);
+        return next;
+      };
+      const group = (title: string, of: "global" | "local") => {
+        const list = skills.filter((s) => s.group === of);
+        if (list.length === 0) return [];
+        return [v_flex().gap(4).child(div().text_size(12).text_color(t.muted).child(title))
+          .child(h_flex().gap(6).items_center().flex_wrap().children(list.map((s) => {
+            const both = skills.some((o) => o.group !== s.group && o.name === s.name);
+            const c = chip(`send-skill-${s.path}`, both ? `${s.name} (${of === "global" ? "global" : "folder"})` : s.name, d.selected.has(s.path), (cx) => this.patchSend(cx, d.gen, { selected: toggle(s.path) }));
+            return s.description ? c.tooltip(s.description) : c;
+          })))];
+      };
+      return [...group("Global", "global"), ...group("This folder", "local")];
+    };
+    return v_flex().gap(6).child(caption("Skills")).children(body());
   }
 
   // A card section: title, muted description, then the body.

@@ -11,6 +11,15 @@ export interface AgentConfig {
   prompt: string;
   folder: string;
   context: string[];
+  skills: SkillsConfig;
+}
+
+// Where "Send to agent" looks for skills: absolute folders (`~/` works) and folders relative to the one picked,
+// and the names of the skills that start selected.
+export interface SkillsConfig {
+  global: string[];
+  local: string[];
+  default: string[];
 }
 
 export interface Config {
@@ -35,7 +44,7 @@ export const DEFAULT_CONFIG: Config = {
   card: ["key", "summary", "assignee", "priority"],
   detail: ["summary", "status", "assignee", "reporter", "priority", "issuetype", "labels", "created", "updated", "description", "comment"],
   filters: ["assignee"],
-  agent: { command: ["pi"], prompt: "", folder: "~", context: ["issuetype", "status", "priority", "labels", "description", "comment"] },
+  agent: { command: ["pi"], prompt: "", folder: "~", context: ["issuetype", "status", "priority", "labels", "description", "comment"], skills: { global: ["~/.claude/skills", "~/.agents/skills"], local: [".claude/skills", ".agents/skills"], default: [] } },
 };
 
 export class ConfigError extends Error {}
@@ -77,7 +86,7 @@ function parseAgent(raw: unknown, source: string): AgentConfig {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new ConfigError(`${source}: "agent" must be an object`);
   const o = raw as Record<string, unknown>;
   const unknown = Object.keys(o).filter((k) => !Object.hasOwn(d, k));
-  if (unknown.length) throw new ConfigError(`${source}: unknown key "agent.${unknown[0]}" (expected command, prompt, folder, context)`);
+  if (unknown.length) throw new ConfigError(`${source}: unknown key "agent.${unknown[0]}" (expected command, prompt, folder, context, skills)`);
   const command = o.command ?? d.command;
   if (!Array.isArray(command) || !command.length || !command.every((a) => typeof a === "string" && a)) throw new ConfigError(`${source}: "agent.command" must be a non-empty array of strings (the program and its arguments)`);
   const prompt = o.prompt ?? d.prompt;
@@ -86,7 +95,22 @@ function parseAgent(raw: unknown, source: string): AgentConfig {
   if (typeof folder !== "string" || !folder) throw new ConfigError(`${source}: "agent.folder" must be a folder path`);
   const context = o.context ?? d.context;
   if (!Array.isArray(context) || !context.every((f) => typeof f === "string" && f)) throw new ConfigError(`${source}: "agent.context" must be an array of field ids`);
-  return { command: command as string[], prompt, folder, context: context as string[] };
+  return { command: command as string[], prompt, folder, context: context as string[], skills: parseSkills(o.skills, source) };
+}
+
+function parseSkills(raw: unknown, source: string): SkillsConfig {
+  const d = DEFAULT_CONFIG.agent.skills;
+  if (raw === undefined) return d;
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new ConfigError(`${source}: "agent.skills" must be an object`);
+  const o = raw as Record<string, unknown>;
+  const unknown = Object.keys(o).filter((k) => !Object.hasOwn(d, k));
+  if (unknown.length) throw new ConfigError(`${source}: unknown key "agent.skills.${unknown[0]}" (expected global, local, default)`);
+  const list = (k: keyof SkillsConfig, what: string): string[] => {
+    const v = o[k] ?? d[k];
+    if (!Array.isArray(v) || !v.every((x) => typeof x === "string" && x)) throw new ConfigError(`${source}: "agent.skills.${k}" must be an array of ${what}`);
+    return v as string[];
+  };
+  return { global: list("global", "folders"), local: list("local", "folders relative to the chosen one"), default: list("default", "skill names") };
 }
 
 // The config as read from the file in use; `text` is the compare-and-swap snapshot saveConfig writes against.

@@ -157,7 +157,7 @@ describe('agent config', () => {
   const parse = (o) => config.parseConfig(JSON.stringify(o), 'c.json');
   it('defaults, partial overrides and the serialized round trip', () => {
     const d = parse({});
-    assert.deepEqual(d.agent, { command: ['pi'], prompt: '', folder: '~', context: ['issuetype', 'status', 'priority', 'labels', 'description', 'comment'] });
+    assert.deepEqual(d.agent, { command: ['pi'], prompt: '', folder: '~', context: ['issuetype', 'status', 'priority', 'labels', 'description', 'comment'], skills: { global: ['~/.claude/skills', '~/.agents/skills'], local: ['.claude/skills', '.agents/skills'], default: [] } });
     assert.deepEqual(parse({ agent: { command: ['claude', '--model', 'opus'] } }).agent.command, ['claude', '--model', 'opus']);
     assert.deepEqual(parse(JSON.parse(config.serializeConfig(d))), d);
   });
@@ -165,6 +165,17 @@ describe('agent config', () => {
     for (const agent of [{ nope: 1 }, { command: [] }, { command: 'pi' }, { command: [''] }, { prompt: 1 }, { folder: '' }, { context: 'x' }, []]) {
       assert.throws(() => parse({ agent }), config.ConfigError, JSON.stringify(agent));
     }
+  });
+  it('reads agent.skills, a missing sub-key keeping its default, and round-trips it', () => {
+    const c = parse({ agent: { skills: { local: ['skills'], default: ['triage'] } } });
+    assert.deepEqual(c.agent.skills, { global: ['~/.claude/skills', '~/.agents/skills'], local: ['skills'], default: ['triage'] });
+    assert.deepEqual(parse(JSON.parse(config.serializeConfig(c))), c);
+  });
+  it('rejects bad agent.skills, naming the key', () => {
+    for (const skills of [{ nope: [] }, { global: 'x' }, { local: [''] }, { default: [1] }, []]) {
+      assert.throws(() => parse({ agent: { skills } }), config.ConfigError, JSON.stringify(skills));
+    }
+    assert.throws(() => parse({ agent: { skills: { x: 1 } } }), /agent\.skills\.x/);
   });
   it('expands ~', () => {
     assert.deepEqual([config.expand('~'), config.expand('~/a'), config.expand('/a'), config.expand('~a')], ['/home/u', '/home/u/a', '/a', '~a']);

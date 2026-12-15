@@ -4,6 +4,8 @@
 
 import { commentsOf, descriptionOf, label, renderField } from "./fields";
 import type { Card } from "./jira";
+import { skillsSection } from "./skills";
+import type { Skill } from "./skills";
 
 export type AgentStatus = "working" | "blocked" | "done" | "idle";
 export interface TrackedAgent {
@@ -15,10 +17,10 @@ export interface TrackedAgent {
 // The header carries these already; the long ones get their own block.
 const HEADER_FIELDS = new Set(["key", "summary"]);
 
-// The agent's first message: the prompt, the issue (its key, summary and link, then the chosen fields in the order given;
+// The agent's first message: the prompt, the chosen skills, the issue (its key, summary and link, then the chosen fields in the order given;
 // the description and comments are blocks of their own), then the extra instructions. Empty parts are skipped.
-export function buildTask(card: Card, site: string, context: readonly string[], prompt: string, extra: string): string {
-  const parts: string[] = [prompt.trim()];
+export function buildTask(card: Card, site: string, context: readonly string[], prompt: string, extra: string, skills: readonly Skill[] = []): string {
+  const parts: string[] = [prompt.trim(), skillsSection(skills)];
   let group = [`Jira issue ${card.key}: ${renderField("summary", card)}`, `Link: ${site}/browse/${card.key}`];
   const flush = () => {
     if (group.length > 0) parts.push(group.join("\n"));
