@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Drive the mod against the fake Jira and screenshot the result.
+#
+#   scripts/dev-drive NAME [COMMAND...]
+#
+# Resets the fake Jira (starting it if nothing listens on 127.0.0.1:8737),
+# installs the mod pointed at it, opens a new "jira verify" tab, runs each
+# COMMAND with `herdr-app do` (e.g. jira.open:DEMO-1), and saves
+# dist/verify/NAME.png plus a half-size NAME-small.png to read.
+#
+# On exit it closes its tab, reselects the tab you had, reinstalls the mod with
+# your own config, and stops the fake only if it started it. Start the fake
+# yourself (npm run fake &) when you need to read its state after the drive.
+set -euo pipefail
+
+name=${1:?usage: scripts/dev-drive NAME [COMMAND...]}
+shift
+
+repo=$(cd "$(dirname "$0")/.." && pwd)
+cd "$repo"
+if ! command -v npm >/dev/null || ! command -v jq >/dev/null || ! command -v magick >/dev/null || [[ ! -d node_modules ]]; then
+  exec devenv shell -- "$repo/scripts/dev-drive" "$name" "$@"
+fi
+
+fake=http://127.0.0.1:8737
+out=$repo/dist/verify
+mkdir -p "$out"
+
+fake_pid=
+tab=
+orig_tab=$(herdr-app status | jq -r '.tab')
+
+cleanup() {
+  set +e
+  [[ -n $tab ]] && herdr-app do tab.close --id "$tab" --confirmed true >/dev/null 2>&1
+  [[ -n $fake_pid ]] && kill "$fake_pid" 2>/dev/null
+  scripts/dev-load >/dev/null 2>&1 || echo "warning: scripts/dev-load failed; rerun it to restore your config" >&2
+  herdr-app do tab.select --id "$orig_tab" >/dev/null 2>&1
+}
+trap cleanup EXIT
+
+if ! curl -s -o /dev/null "$fake/"; then
+  node test/fake-jira.mjs >"$out/fake.log" 2>&1 &
+  fake_pid=$!
+  for _ in $(seq 50); do
+    curl -s -o /dev/null "$fake/" && break
+    sleep 0.1
+  done
+fi
+curl -fsS -X POST "$fake/__fake/reset" >/dev/null
+
+scripts/dev-load --fake >/dev/null
+
+tab=$(herdr-app do tab.new --name "jira verify" --mod jira | jq -r '.tab')
+sleep 3
+for cmd in "$@"; do
+  echo "do: $cmd"
+  herdr-app do "$cmd" >/dev/null
+  sleep 1.5
+done
+herdr-app shot "$out/$name.png" >/dev/null
+magick "$out/$name.png" -resize 50% "$out/$name-small.png"
+errors=$(herdr-app status | jq -c '.errors')
+echo "shot: $out/$name-small.png"
+if [[ $errors != "[]" ]]; then
+  echo "herdr-app status reports errors: $errors" >&2
+  exit 1
+fi
