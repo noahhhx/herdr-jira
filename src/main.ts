@@ -1001,6 +1001,7 @@ export default class Jira extends View {
       .child(footer);
     return div().id("detail-backdrop").absolute().inset(0).flex().items_center().justify_center().bg("#00000099")
       .on_mouse_down("left", (_, cx) => { cx.stop_propagation(); this.closeDetail(cx); })
+      .on_scroll_wheel((_, cx) => cx.stop_propagation()) // the board below must not scroll
       .on_mouse_down("right", (_, cx) => cx.stop_propagation())
       .on_mouse_up("left", (_, cx) => cx.stop_propagation())
       .child(panel);
@@ -1030,6 +1031,7 @@ export default class Jira extends View {
         .on_click((_, cx) => { this.closeMenu(); cx.notify(); onClick(cx); }).child(text);
     const close = (_: unknown, cx: Context) => { cx.stop_propagation(); this.closeMenu(); cx.notify(); };
     return div().id("menu-backdrop").absolute().inset(0).on_mouse_down("left", close).on_mouse_down("right", close)
+      .on_scroll_wheel((_, cx) => cx.stop_propagation())
       .child(v_flex().id("menu").track_focus(this.menuFocus).absolute().left(at.x).top(at.y).w(170).p(4).rounded(8).bg(t.popover).border_1().border_color(t.border).shadow_lg()
         .on_key_down((e, cx) => { if (e.key === "escape") close(e, cx); })
         .on_mouse_down("left", (_, cx) => cx.stop_propagation())
@@ -1095,6 +1097,7 @@ export default class Jira extends View {
       .child(footer);
     return div().id("send-backdrop").absolute().inset(0).flex().items_center().justify_center().bg("#00000099")
       .on_mouse_down("left", (_, cx) => { cx.stop_propagation(); this.closeSend(cx); })
+      .on_scroll_wheel((_, cx) => cx.stop_propagation())
       .on_mouse_down("right", (_, cx) => cx.stop_propagation())
       .on_mouse_up("left", (_, cx) => cx.stop_propagation())
       .child(panel);
