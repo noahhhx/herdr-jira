@@ -11,7 +11,7 @@ yourself. Every key is optional, and these are the defaults:
   "boards": [],
   "card": ["key", "summary", "assignee", "priority"],
   "detail": ["summary", "status", "assignee", "reporter", "priority", "issuetype", "labels", "created", "updated", "description", "comment"],
-  "detailWidth": 85,
+  "detailWidth": 75,
   "filters": ["assignee"],
   "colors": {
     "categories": { "new": "accent", "indeterminate": "working", "done": "ansi2" },
