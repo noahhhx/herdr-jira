@@ -508,8 +508,10 @@
 <h1 id="use-the-board">Use the board</h1>
 <p>Each sprint shows as columns of cards. Drag a card to any column, or nudge it
 one column with <code>‹</code> and <code>›</code>. <code>↻</code> reloads the board, and <strong>⚑ Report issue</strong>
-opens a new GitHub issue. The mod remembers the last board and sprint you
-opened.</p>
+opens a new GitHub issue. The mod remembers the last board and the sprints you
+selected.</p>
+<p>On a scrum board you can select several sprints. Click a sprint chip to add or
+remove it; at least one stays selected. The board shows their cards together.</p>
 <p><img alt="A sprint's cards in four columns" src="../img/board.png" /></p>
 <p>Click a card to open the issue in an overlay with its description and comments.</p>
 <p><img alt="The issue overlay with its description and comments" src="../img/issue.png" /></p>
@@ -554,6 +556,10 @@ press <strong>Clear</strong> to show them all again. While a filter is on, each 
 <tr>
 <td><code>jira.move:KEY:next</code>, <code>jira.move:KEY:prev</code></td>
 <td>Moves the card one column.</td>
+</tr>
+<tr>
+<td><code>jira.sprint:ID</code></td>
+<td>Toggles a sprint chip.</td>
 </tr>
 <tr>
 <td><code>jira.filter:FIELD:VALUE</code></td>
