@@ -35,6 +35,13 @@ describe('parseConfig colors', () => {
     assert.equal(c.categories.new, 'none');
     assert.equal(c.statuses.Blocked, '#ff8800');
   });
+  it('accepts #rrggbbaa', () => {
+    assert.equal(colors({ statuses: { Blocked: '#FF880080' } }).statuses.Blocked, '#FF880080');
+    assert.throws(() => colors({ statuses: { Blocked: '#ff88' } }), /colors\.statuses\.Blocked/);
+  });
+  it('rejects status names that differ only by case, naming both', () => {
+    assert.throws(() => colors({ statuses: { 'In Review': 'ansi5', 'in review': 'ansi6' } }), /"colors\.statuses\.In Review" and "colors\.statuses\.in review"/);
+  });
   it('rejects a bad theme name, naming the key', () => {
     assert.throws(() => colors({ categories: { new: 'teal' } }), /colors\.categories\.new.*theme color/);
     assert.throws(() => colors({ statuses: { Done: '#fff' } }), /colors\.statuses\.Done/);
@@ -47,5 +54,25 @@ describe('parseConfig colors', () => {
   it('survives a serialize round trip', () => {
     const c = config.parseConfig(JSON.stringify({ colors: { categories: { new: 'none' }, statuses: { X: '#00ff00' } } }), 'c.json');
     assert.deepEqual(config.parseConfig(config.serializeConfig(c), 'c.json').colors, c.colors);
+  });
+});
+
+describe('pickColorSpec', () => {
+  let c;
+  before(() => { c = colors({ categories: { done: 'blocked' }, statuses: { 'In Review': 'ansi5', Parked: 'none' } }); });
+  it('a status name beats its category, case-insensitively', () => {
+    assert.equal(config.pickColorSpec(c, 'in review', 'indeterminate'), 'ansi5');
+    assert.equal(config.pickColorSpec(c, 'IN REVIEW', 'done'), 'ansi5');
+  });
+  it('falls back to the category', () => {
+    assert.equal(config.pickColorSpec(c, 'Done', 'done'), 'blocked');
+    assert.equal(config.pickColorSpec(c, 'Doing', 'indeterminate'), 'working');
+  });
+  it('"none" is returned as-is, for a name too', () => {
+    assert.equal(config.pickColorSpec(c, 'Parked', 'done'), 'none');
+  });
+  it('an unknown category counts as new', () => {
+    assert.equal(config.pickColorSpec(c, 'X', 'undefined'), 'accent');
+    assert.equal(config.pickColorSpec(c, 'X', 'toString'), 'accent');
   });
 });
