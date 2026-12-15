@@ -377,6 +377,24 @@
         
       
       
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
       <a href="./" class="md-nav__link md-nav__link--active">
         
   
@@ -393,6 +411,36 @@
   
 
       </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#colors" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Colors
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
       
     </li>
   
@@ -418,6 +466,25 @@
     
   
   
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#colors" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Colors
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
 </nav>
                   </div>
                 </div>
@@ -437,7 +504,8 @@
 
 
 <h1 id="configure-herdr-jira">Configure herdr-jira</h1>
-<p>Press ⚙ on the board to edit the settings in a panel. <strong>Save</strong> writes
+<p>Press ⚙ on the board to edit the settings in a panel. Each section starts
+closed; click its header to open or close it. <strong>Save</strong> writes
 <code>~/.config/herdr-jira/config.json</code> and reloads the board. It refuses to save if
 the file changed on disk after you opened the panel. You can also edit the file
 yourself. Every key is optional, and these are the defaults:</p>
@@ -446,7 +514,12 @@ yourself. Every key is optional, and these are the defaults:</p>
 <span class="w">  </span><span class="nt">"boards"</span><span class="p">:</span><span class="w"> </span><span class="p">[],</span>
 <span class="w">  </span><span class="nt">"card"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"key"</span><span class="p">,</span><span class="w"> </span><span class="s2">"summary"</span><span class="p">,</span><span class="w"> </span><span class="s2">"assignee"</span><span class="p">,</span><span class="w"> </span><span class="s2">"priority"</span><span class="p">],</span>
 <span class="w">  </span><span class="nt">"detail"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"summary"</span><span class="p">,</span><span class="w"> </span><span class="s2">"status"</span><span class="p">,</span><span class="w"> </span><span class="s2">"assignee"</span><span class="p">,</span><span class="w"> </span><span class="s2">"reporter"</span><span class="p">,</span><span class="w"> </span><span class="s2">"priority"</span><span class="p">,</span><span class="w"> </span><span class="s2">"issuetype"</span><span class="p">,</span><span class="w"> </span><span class="s2">"labels"</span><span class="p">,</span><span class="w"> </span><span class="s2">"created"</span><span class="p">,</span><span class="w"> </span><span class="s2">"updated"</span><span class="p">,</span><span class="w"> </span><span class="s2">"description"</span><span class="p">,</span><span class="w"> </span><span class="s2">"comment"</span><span class="p">],</span>
+<span class="w">  </span><span class="nt">"detailWidth"</span><span class="p">:</span><span class="w"> </span><span class="mi">75</span><span class="p">,</span>
 <span class="w">  </span><span class="nt">"filters"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"assignee"</span><span class="p">],</span>
+<span class="w">  </span><span class="nt">"colors"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="nt">"categories"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"new"</span><span class="p">:</span><span class="w"> </span><span class="s2">"accent"</span><span class="p">,</span><span class="w"> </span><span class="nt">"indeterminate"</span><span class="p">:</span><span class="w"> </span><span class="s2">"working"</span><span class="p">,</span><span class="w"> </span><span class="nt">"done"</span><span class="p">:</span><span class="w"> </span><span class="s2">"ansi2"</span><span class="w"> </span><span class="p">},</span>
+<span class="w">    </span><span class="nt">"statuses"</span><span class="p">:</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="p">},</span>
 <span class="w">  </span><span class="nt">"agent"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
 <span class="w">    </span><span class="nt">"command"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"pi"</span><span class="p">],</span>
 <span class="w">    </span><span class="nt">"prompt"</span><span class="p">:</span><span class="w"> </span><span class="s2">""</span><span class="p">,</span>
@@ -485,8 +558,20 @@ yourself. Every key is optional, and these are the defaults:</p>
 <td>The fields in the issue overlay, in order. The key and summary always head the overlay, and empty values are skipped.</td>
 </tr>
 <tr>
+<td><code>detailWidth</code></td>
+<td>The issue overlay's width, in percent of the pane, from 30 to 100. The overlay grows and shrinks with the pane. Set it in the config file; the settings panel keeps it.</td>
+</tr>
+<tr>
 <td><code>filters</code></td>
 <td>The fields you can filter by, in order. May be empty.</td>
+</tr>
+<tr>
+<td><code>colors.categories</code></td>
+<td>The color of each Jira status category: <code>new</code> (To Do), <code>indeterminate</code> (In Progress) and <code>done</code>. A key you leave out keeps its default.</td>
+</tr>
+<tr>
+<td><code>colors.statuses</code></td>
+<td>A color per Jira status name, matched case-insensitively, such as <code>{"In Review": "ansi5"}</code>. It wins over the category.</td>
 </tr>
 <tr>
 <td><code>agent.command</code></td>
@@ -539,6 +624,23 @@ arguments, quotes keep spaces together as in <code>pi --model "my model"</code>,
 backslash escapes the next character. The agent must accept its first message
 as the last argument. pi, claude, codex, and gemini do.</p>
 <p>If the config is invalid, the mod shows the problem in place of the board.</p>
+<h2 id="colors">Colors</h2>
+<p>Each column header gets a dot and a tinted title, and each card a stripe on its
+left edge, in the color of its status. The issue overlay's status pill uses the
+same color. A column takes the color of its first status, so a card dragged to another column
+takes that status's color at once.</p>
+<p>A color is the name of a Herdr theme color (<code>accent</code>, <code>working</code>, <code>blocked</code>,
+<code>done</code>, <code>ansi0</code> to <code>ansi15</code>, and so on), so it follows your theme, or a hex
+value, <code>"#rrggbb"</code> or <code>"#rrggbbaa"</code> (with opacity), such as <code>"#ff8800"</code>. <code>"none"</code> turns the color off: the header is plain and
+the card has no stripe. The default for <code>done</code> is <code>ansi2</code> because Herdr's <code>done</code>
+is blue in some themes, which makes To Do and Done look alike.</p>
+<div class="highlight"><pre><span></span><code><span class="nt">"colors"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="nt">"categories"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"new"</span><span class="p">:</span><span class="w"> </span><span class="s2">"none"</span><span class="w"> </span><span class="p">},</span>
+<span class="w">  </span><span class="nt">"statuses"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"In Review"</span><span class="p">:</span><span class="w"> </span><span class="s2">"ansi5"</span><span class="p">,</span><span class="w"> </span><span class="nt">"Blocked"</span><span class="p">:</span><span class="w"> </span><span class="s2">"#ff4444"</span><span class="w"> </span><span class="p">}</span>
+<span class="p">}</span>
+</code></pre></div>
+<p>Status names that differ only by case, such as <code>In Review</code> and <code>in review</code>, are
+an error. The colors are in the config file only; the settings panel keeps what is there.</p>
 
 
 
