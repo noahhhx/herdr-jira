@@ -1,4 +1,4 @@
-// The Jira mod: pick a board and sprint, see its issues in the board's
+// The Jira mod: pick a board and sprints, see their issues in the board's
 // columns, move one to another column. scripts/dev-load bundles this
 // into mods/jira/main.js and installs it as ~/.config/herdr-app/mods/jira.
 
@@ -21,7 +21,7 @@ interface Ready {
   board: Board;
   columns: Column[];
   sprints: Sprint[]; // empty unless the board is scrum
-  sprint: Sprint | null;
+  picked: Sprint[]; // selected sprints in board order; empty unless the board is scrum
   cards: Card[];
   notice: string | null;
 }
@@ -126,6 +126,8 @@ const chip = (id: string, label: string | Element, active: boolean, onClick: (cx
     .bg(active ? t.selected : t.raised).text_color(active ? t.foreground : t.muted)
     .hover((h) => h.bg(t.hover)).on_click((_, cx) => onClick(cx)).child(label);
 };
+const rememberedIds = (key: string): number[] =>
+  (localStorage.getItem(key) ?? "").split(",").map(Number).filter((n) => Number.isInteger(n) && n > 0);
 const remembered = (key: string): number | null => {
   const n = Number(localStorage.getItem(key));
   return Number.isInteger(n) && n > 0 ? n : null;
@@ -189,14 +191,17 @@ export default class Jira extends View {
     this.reload(cx);
     cx.spawn(async (cx) => {
       for (;;) {
-        // "reload", "settings", "open KEY", "send KEY" (dialog), "send KEY now", "move KEY next|prev", "filter FIELD VALUE" (toggle), "filter" (clear)
+        // "reload", "settings", "open KEY", "send KEY" (dialog), "send KEY now", "move KEY next|prev", "filter FIELD VALUE" (toggle), "filter" (clear), "sprint ID" (toggle)
         const raw = await nextCommand();
         const [cmd, key, dir] = raw.split(/[\s:]+/);
         const toggle = /^filter[\s:]+([^\s:]+)[\s:]+(.+)$/.exec(raw);
         if (cmd === "reload") this.reload(cx);
         else if (toggle) this.toggleFilter(cx, toggle[1]!, toggle[2]!);
         else if (cmd === "filter") this.filter = new Map();
-        else if (cmd === "settings") this.openSettings(cx);
+        else if (cmd === "sprint" && key) {
+          const sp = this.ready()?.sprints.find((p) => p.id === Number(key));
+          if (sp) this.toggleSprint(cx, sp);
+        } else if (cmd === "settings") this.openSettings(cx);
         else if (cmd === "open" && key) this.openDetail(cx, key);
         else if (cmd === "send" && key) (dir === "now" ? this.sendNow(cx, key) : this.openSend(cx, key));
         else if (cmd === "move" && key && (dir === "next" || dir === "prev")) this.moveBy(cx, key, dir === "next" ? 1 : -1);
@@ -257,12 +262,13 @@ export default class Jira extends View {
     const client = this.client!;
     const { columns } = await client.boardConfiguration(board.id);
     const sprints = board.type === "scrum" ? await client.sprints(board.id) : [];
-    const wanted = remembered(this.lastSprint());
-    const sprint = sprints.find((s) => s.id === wanted) ?? sprints.find((s) => s.state === "active") ?? sprints[0] ?? null;
+    const wanted = rememberedIds(this.lastSprint());
+    let picked = sprints.filter((s) => wanted.includes(s.id));
+    if (!picked.length) picked = [sprints.find((s) => s.state === "active") ?? sprints[0]].filter((s): s is Sprint => !!s);
     if (gen !== this.gen) return null;
     localStorage.setItem(this.lastBoard(), String(board.id));
-    const cards = board.type === "scrum" && !sprint ? [] : await client.issues(board, sprint, this.boardFields());
-    return { kind: "ready", boards, board, columns, sprints, sprint, cards, notice: null };
+    const cards = board.type === "scrum" && !picked.length ? [] : await client.issues(board, picked, this.boardFields());
+    return { kind: "ready", boards, board, columns, sprints, picked, cards, notice: null };
   }
 
   private draft(cx: Context, patch: Partial<Draft>, g = this.settingsGen) {
@@ -542,10 +548,10 @@ export default class Jira extends View {
         const s = this.ready();
         const [card, cards] = await Promise.all([
           client.issue(key, jiraFields(config.detail)),
-          s ? client.issues(s.board, s.sprint, this.boardFields()).catch(() => null) : null,
+          s ? client.issues(s.board, s.picked, this.boardFields()).catch(() => null) : null,
         ]);
         const cur = this.ready();
-        if (cards && cur && s && cur.board.id === s.board.id && cur.sprint?.id === s.sprint?.id) this.set(cx, { ...cur, cards });
+        if (cards && cur && s && cur.board.id === s.board.id && cur.picked.map((p) => p.id).join() === s.picked.map((p) => p.id).join()) this.set(cx, { ...cur, cards });
         if (this.detail?.gen !== gen) return;
         if (m.kind === "comment") this.commentInput.set_value("");
         if (m.kind === "addLabel") this.labelInput.set_value("");
@@ -959,11 +965,13 @@ export default class Jira extends View {
     this.run(cx, "Loading board…", (gen) => this.loadBoard(s.boards, board, gen));
   }
 
-  private selectSprint(cx: Context, sprint: Sprint) {
+  private toggleSprint(cx: Context, sprint: Sprint) {
     const s = this.ready();
-    if (!s || s.sprint?.id === sprint.id) return;
-    localStorage.setItem(this.lastSprint(), String(sprint.id));
-    this.run(cx, "Loading sprint…", async () => ({ ...s, sprint, cards: await this.client!.issues(s.board, sprint, this.boardFields()), notice: null }));
+    if (!s) return;
+    const picked = s.sprints.filter((p) => (p.id === sprint.id) !== s.picked.some((q) => q.id === p.id));
+    if (!picked.length) return;
+    localStorage.setItem(this.lastSprint(), picked.map((p) => p.id).join(","));
+    this.run(cx, "Loading sprint…", async () => ({ ...s, picked, cards: await this.client!.issues(s.board, picked, this.boardFields()), notice: null }));
   }
 
   private moveBy(cx: Context, key: string, step: 1 | -1) {
@@ -994,7 +1002,7 @@ export default class Jira extends View {
         await client.transition(key, via.id);
         if (gen !== this.gen) return;
         this.set(cx, { ...notice(null), cards: s.cards.map((c) => (c.key === key ? { ...c, statusId: via.toId } : c)) });
-        const cards = await client.issues(s.board, s.sprint, this.boardFields());
+        const cards = await client.issues(s.board, s.picked, this.boardFields());
         if (gen === this.gen) this.set(cx, { ...notice(null), cards });
       } catch (e) {
         if (gen === this.gen) this.set(cx, notice(`moving ${key} to "${target.name}" failed: ${messageOf(e)}`));
@@ -1041,7 +1049,7 @@ export default class Jira extends View {
     if (s.board.type === "scrum") {
       root.child(
         s.sprints.length
-          ? h_flex().gap(6).items_center().children(s.sprints.map((sp) => chip(`sprint-${sp.id}`, sp.name, sp.id === s.sprint?.id, (cx) => this.selectSprint(cx, sp))))
+          ? h_flex().gap(6).items_center().children(s.sprints.map((sp) => chip(`sprint-${sp.id}`, sp.name, s.picked.some((p) => p.id === sp.id), (cx) => this.toggleSprint(cx, sp))))
           : div().text_color(t.muted).child("No active or future sprints"),
       );
     }

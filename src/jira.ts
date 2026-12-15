@@ -129,11 +129,13 @@ export class JiraClient {
     return raw.map((s) => ({ id: s.id, name: String(s.name), state: String(s.state) }));
   }
 
-  // A scrum board shows one sprint's issues; a kanban/simple board has no sprint.
-  async issues(board: Board, sprint: Sprint | null, fields: string[]): Promise<Card[]> {
-    const path = sprint ? `/rest/agile/1.0/sprint/${sprint.id}/issue` : `/rest/agile/1.0/board/${board.id}/issue`;
-    const raw = await this.pages<Json>(path, { fields: fields.join(",") }, (p) => p.issues ?? []);
-    return raw.map((i) => this.toCard(i));
+  // A scrum board shows the union of the picked sprints' issues (deduped by key,
+  // first wins); a kanban/simple board has no sprints, so `sprints` is empty.
+  async issues(board: Board, sprints: Sprint[], fields: string[]): Promise<Card[]> {
+    const paths = sprints.length ? sprints.map((s) => `/rest/agile/1.0/sprint/${s.id}/issue`) : [`/rest/agile/1.0/board/${board.id}/issue`];
+    const lists = await Promise.all(paths.map((path) => this.pages<Json>(path, { fields: fields.join(",") }, (p) => p.issues ?? [])));
+    const seen = new Set<string>();
+    return lists.flat().filter((i) => !seen.has(i.key) && !!seen.add(i.key)).map((i) => this.toCard(i));
   }
 
   private toCard(i: Json): Card {

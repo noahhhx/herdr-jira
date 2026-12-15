@@ -2,8 +2,11 @@
 
 Each sprint shows as columns of cards. Drag a card to any column, or nudge it
 one column with `‹` and `›`. `↻` reloads the board, and **⚑ Report issue**
-opens a new GitHub issue. The mod remembers the last board and sprint you
-opened.
+opens a new GitHub issue. The mod remembers the last board and the sprints you
+selected.
+
+On a scrum board you can select several sprints. Click a sprint chip to add or
+remove it; at least one stays selected. The board shows their cards together.
 
 ![A sprint's cards in four columns](img/board.png)
 
@@ -34,5 +37,6 @@ Run these with `herdr-app do`, or bind them in `keys.json`.
 | `jira.send:KEY` | Opens the send dialog. |
 | `jira.send:KEY:now` | Starts the agent at once, with the configured command and context, the last or configured folder, and no extra instructions. |
 | `jira.move:KEY:next`, `jira.move:KEY:prev` | Moves the card one column. |
+| `jira.sprint:ID` | Toggles a sprint chip. |
 | `jira.filter:FIELD:VALUE` | Toggles a filter chip. |
 | `jira.filter` | Clears the filters. |
