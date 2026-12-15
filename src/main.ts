@@ -10,9 +10,9 @@ import { buildTask, joinCommand, launchArgs, newId, spaceFor, splitCommand, trac
 import type { TrackedAgent } from "./agent";
 import { DEFAULT_CONFIG, expand, loadConfig, loadCredentials, locateConfig, parseConfig, saveConfig } from "./config";
 import type { AgentConfig, Config } from "./config";
-import { KNOWN_FIELDS, commentsOf, descriptionOf, filterValues, jiraFields, label, renderField, textToAdf } from "./fields";
+import { KNOWN_FIELDS, commentsOf, descriptionOf, filterValues, jiraFields, label, mayHaveDev, renderField, textToAdf } from "./fields";
 import { JiraClient } from "./jira";
-import type { Assignee, Board, Card, Column, Sprint } from "./jira";
+import type { Assignee, Board, Card, Column, DevDetail, DevSummary, PrState, Sprint } from "./jira";
 import { theme } from "./theme";
 
 interface Ready {
@@ -53,11 +53,14 @@ const CLICK_SLOP = 4; // px a press may move and still be a click
 // What is drawn over the board: one at a time, each with its own focus handle. (Settings replace the board itself.)
 type Overlay = (Detail & { kind: "detail" }) | (Send & { kind: "send" }) | { kind: "menu"; key: string; at: Point | null };
 
+type DevView = { kind: "loading" } | { kind: "error"; message: string } | { kind: "ready"; detail: DevDetail };
+const DEV_CONCURRENCY = 4; // summary requests in flight at once
 type DetailView = { kind: "loading" } | { kind: "error"; message: string } | { kind: "ready"; card: Card };
 interface Detail {
   key: string;
   gen: number; // bumped by every open; a result for an older one is dropped
   view: DetailView;
+  dev: DevView | null; // the Development section; null unless `development` is in config.detail
   editing: "description" | null; // which editor is open
   picker: Picker | null; // the assignee picker, when open
   pending: Mutation["kind"] | null; // the write in flight; controls are disabled meanwhile
@@ -92,14 +95,14 @@ interface Send {
 }
 type KnownAgent = Awaited<ReturnType<typeof knownAgents>>[number];
 const sameArgv = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
-const CONTEXT_FIELDS = KNOWN_FIELDS.filter((id) => id !== "key" && id !== "summary");
+const CONTEXT_FIELDS = KNOWN_FIELDS.filter((id) => id !== "key" && id !== "summary" && id !== "development"); // development is a count badge, not text for an agent
 const RECENT_FOLDERS = 5;
 
 // Where the detail overlay puts a configured field: the header, the footer, or (anything else) the body.
 const HEADER_FIELDS = new Set(["key", "summary", "issuetype", "status"]);
 const FOOTER_FIELDS = new Set(["created", "updated"]);
 const PERSON_FIELDS = new Set(["assignee", "reporter"]);
-const LONG_FIELDS = new Set(["description", "comment"]); // full-width sections below the property grid
+const LONG_FIELDS = new Set(["description", "comment", "development"]); // full-width sections below the property grid
 const EDITABLE_FIELDS = new Set(["labels", "description", "comment"]); // shown even when empty, so the first one can be added
 const PRIORITY_TONE: Record<string, "blocked" | "working" | "accent"> = { Highest: "blocked", High: "blocked", Medium: "working", Low: "accent", Lowest: "accent" };
 
@@ -164,6 +167,11 @@ export default class Jira extends View {
   private get send() { return this.overlay?.kind === "send" ? this.overlay : null; }
   private get menu() { return this.overlay?.kind === "menu" ? this.overlay : null; } // `at` stays null until the root, which the pointer is measured against, sees the press
   private detailGen = 0;
+  private devSummaries = new Map<string, DevSummary>(); // issue id -> its development summary, kept across board refreshes until a reload
+  private devQueue: Card[] = []; // cards waiting for a summary
+  private devPending = new Set<string>(); // ids queued or in flight
+  private devWorkers = 0;
+  private devEpoch = 0; // bumped by every reload; a summary fetched before it is dropped
   private detailFocus!: FocusHandle; // so Esc reaches the overlay
   private commentInput!: TextareaState; // the overlay's retained text state: created in init, never in render
   private descriptionInput!: TextareaState;
@@ -234,6 +242,38 @@ export default class Jira extends View {
     this.drag = null;
     this.scrollGrab = null;
     cx.notify();
+    if (state.kind === "ready") this.fillDev(cx, state.cards);
+  }
+
+  // Fetch development summaries for cards that may have some, after the board has rendered: a few at a time, failures just leave no badge.
+  private fillDev(cx: Context, cards: Card[]) {
+    const client = this.client;
+    if (!client || !this.config?.card.includes("development")) return;
+    for (const c of cards) {
+      if (c.id && mayHaveDev(c) && !this.devSummaries.has(c.id) && !this.devPending.has(c.id)) {
+        this.devPending.add(c.id);
+        this.devQueue.push(c);
+      }
+    }
+    while (this.devWorkers < DEV_CONCURRENCY && this.devQueue.length) {
+      this.devWorkers++;
+      const epoch = this.devEpoch;
+      cx.spawn(async (cx) => {
+        for (let c = this.devQueue.shift(); c; c = this.devQueue.shift()) {
+          try {
+            const dev = await client.devSummary(c.id);
+            if (epoch === this.devEpoch) {
+              this.devSummaries.set(c.id, dev);
+              cx.notify();
+            }
+          } catch {
+            // no badge
+          }
+          this.devPending.delete(c.id);
+        }
+        this.devWorkers--;
+      });
+    }
   }
 
   private ready(): Ready | null {
@@ -259,6 +299,10 @@ export default class Jira extends View {
     this.run(cx, "Loading boards…", async (gen) => {
       this.config = (await loadConfig()).config;
       const creds = await loadCredentials(this.config);
+      this.devEpoch++;
+      this.devSummaries.clear();
+      this.devQueue = [];
+      this.devPending.clear();
       this.site = creds.site;
       this.client = new JiraClient(creds);
       const boards = await this.loadBoards(this.config, creds.project);
@@ -376,7 +420,7 @@ export default class Jira extends View {
     const config = this.config;
     if (!client || !config || !this.ready()) return;
     const gen = ++this.detailGen;
-    this.overlay = { kind: "detail", key, gen, view: { kind: "loading" }, editing: null, picker: null, pending: null, error: null };
+    this.overlay = { kind: "detail", key, gen, view: { kind: "loading" }, dev: config.detail.includes("development") ? { kind: "loading" } : null, editing: null, picker: null, pending: null, error: null };
     for (const input of [this.commentInput, this.descriptionInput, this.labelInput, this.assigneeInput]) input.set_value("");
     this.detailFocus.focus();
     cx.notify();
@@ -388,6 +432,17 @@ export default class Jira extends View {
         view = { kind: "error", message: messageOf(e) };
       }
       this.patchDetail(cx, gen, { view });
+      if (view.kind === "ready" && this.detail?.dev) {
+        let dev: DevView;
+        try {
+          const id = view.card.id;
+          const summary = this.devSummaries.get(id) ?? (await client.devSummary(id));
+          dev = { kind: "ready", detail: summary.instances.length ? await client.devDetail(id, summary.instances) : { pullRequests: [], branches: [] } };
+        } catch (e) {
+          dev = { kind: "error", message: messageOf(e) };
+        }
+        this.patchDetail(cx, gen, { dev });
+      }
     });
   }
 
@@ -759,6 +814,30 @@ export default class Jira extends View {
         .child(h_flex().justify_end().child(this.actionButton("comment-add", "Comment", true, busy, (cx) => this.mutate(cx, { kind: "comment", text: this.commentInput.value() })))));
   }
 
+  // Pull requests, then branches, each opening in the browser.
+  private devSection(dev: DevView): Element {
+    const t = theme();
+    const tone = (s: PrState | null): Color => (s === "MERGED" ? t.done : s === "OPEN" ? t.working : s === "DECLINED" ? t.blocked : t.muted);
+    const row = (id: string, url: string, children: Element[]) => v_flex().id(id).gap(2).px(8).py(6).ml(-8).rounded(6)
+      .when(!!url, (e) => e.cursor_pointer().hover((h) => h.bg(t.hover)).on_click((_, cx) => cx.open_url(url)))
+      .children(children);
+    const body = dev.kind === "loading" ? div().text_color(t.muted).child("Loading…")
+      : dev.kind === "error" ? div().text_size(12).text_color(t.muted).child(`Couldn't load development info: ${dev.message}`)
+      : !dev.detail.pullRequests.length && !dev.detail.branches.length ? div().text_color(t.dim).child("No development info")
+      : v_flex().gap(4)
+        .children(dev.detail.pullRequests.map((p, i) => row(`dev-pr-${i}`, p.url, [
+          h_flex().gap(8).items_center()
+            .child(div().min_w_0().flex_1().truncate().text_color(t.foreground).child(p.title))
+            .when(!!p.status, (e) => e.child(div().px(8).py(1).rounded_full().flex_none().bg(tint(tone(p.status), 0.14)).text_size(11).font_semibold().text_color(tone(p.status)).child(p.status!.toLowerCase()))),
+          div().text_size(12).text_color(t.muted).child([p.source && p.destination ? `${p.source} → ${p.destination}` : "", p.repo].filter(Boolean).join("  ·  ")),
+        ])))
+        .children(dev.detail.branches.map((b, i) => row(`dev-branch-${i}`, b.url, [
+          h_flex().gap(8).items_center().child(div().text_color(t.dim).child("⑂")).child(div().min_w_0().flex_1().truncate().text_color(t.foreground).child(b.name)),
+          ...(b.repo ? [div().text_size(12).text_color(t.muted).child(b.repo)] : []),
+        ])));
+    return v_flex().gap(10).child(caption(label("development"))).child(body);
+  }
+
   // The assignee value is a button that opens the picker below it.
   private assigneeEditor(card: Card, d: Detail, text: string): Element {
     const t = theme();
@@ -774,7 +853,7 @@ export default class Jira extends View {
   private detailBody(card: Card, d: Detail): Element {
     const t = theme();
     const fields = this.config!.detail.filter((id) => !HEADER_FIELDS.has(id) && !FOOTER_FIELDS.has(id))
-      .map((id) => ({ id, text: renderField(id, card) })).filter((r) => r.text || EDITABLE_FIELDS.has(r.id));
+      .map((id) => ({ id, text: renderField(id, card) })).filter((r) => r.text || EDITABLE_FIELDS.has(r.id) || (r.id === "development" && d.dev));
     const props = fields.filter((r) => !LONG_FIELDS.has(r.id));
     const sections = [
       ...(props.length ? [h_flex().flex_wrap().gap_y(18).children(props.map((r) =>
@@ -782,7 +861,9 @@ export default class Jira extends View {
           .child(r.id === "labels" ? this.labelsEditor(card, d) : r.id === "assignee" ? this.assigneeEditor(card, d, r.text) : this.detailValue(r.id, r.text))))] : []),
       ...fields.filter((r) => LONG_FIELDS.has(r.id)).map((r) => r.id === "comment"
         ? this.commentThread(card, d)
-        : r.id === "description"
+        : r.id === "development"
+          ? this.devSection(d.dev!)
+          : r.id === "description"
           ? this.descriptionSection(card, d, r.text)
           : v_flex().gap(10).child(caption(label(r.id))).child(paragraphs(r.text))),
     ];
@@ -1314,7 +1395,8 @@ export default class Jira extends View {
 
   private cardBody(card: Card) {
     const t = theme();
-    const lines = this.config!.card.map((id) => ({ id, text: renderField(id, card) })).filter((l) => l.text);
+    const shown = card.dev ? card : { ...card, dev: this.devSummaries.get(card.id) };
+    const lines = this.config!.card.map((id) => ({ id, text: renderField(id, shown) })).filter((l) => l.text);
     return v_flex().gap(2).p(8).rounded(6).bg(t.raised).border_1().border_color(t.border)
       .children(lines.map((l) => div().text_color(l.id === "summary" ? t.foreground : t.muted).child(l.text)));
   }
