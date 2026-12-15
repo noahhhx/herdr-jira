@@ -8,6 +8,7 @@ const SPECS = [
     out: 'jira-openapi.json',
     operations: [
       ['get', '/rest/api/3/myself'],
+      ['get', '/rest/api/3/status'],
       ['get', '/rest/api/3/search/jql'],
       ['get', '/rest/api/3/issue/{issueIdOrKey}'],
       ['get', '/rest/api/3/issue/{issueIdOrKey}/transitions'],
