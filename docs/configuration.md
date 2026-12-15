@@ -11,6 +11,7 @@ yourself. Every key is optional, and these are the defaults:
   "boards": [],
   "card": ["key", "summary", "assignee", "priority"],
   "detail": ["summary", "status", "assignee", "reporter", "priority", "issuetype", "labels", "created", "updated", "description", "comment"],
+  "detailWidth": 85,
   "filters": ["assignee"],
   "colors": {
     "categories": { "new": "accent", "indeterminate": "working", "done": "ansi2" },
@@ -36,6 +37,7 @@ yourself. Every key is optional, and these are the defaults:
 | `boards` | The board ids to offer. Empty offers every board of the credentials' `project`. |
 | `card` | The fields on each card, in order. |
 | `detail` | The fields in the issue overlay, in order. The key and summary always head the overlay, and empty values are skipped. |
+| `detailWidth` | The issue overlay's width, in percent of the pane, from 30 to 100. The overlay grows and shrinks with the pane. Set it in the config file; the settings panel keeps it. |
 | `filters` | The fields you can filter by, in order. May be empty. |
 | `colors.categories` | The color of each Jira status category: `new` (To Do), `indeterminate` (In Progress) and `done`. A key you leave out keeps its default. |
 | `colors.statuses` | A color per Jira status name, matched case-insensitively, such as `{"In Review": "ansi5"}`. It wins over the category. |

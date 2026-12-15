@@ -355,6 +355,7 @@ var DEFAULT_CONFIG = {
   boards: [],
   card: ["key", "summary", "assignee", "priority"],
   detail: ["summary", "status", "assignee", "reporter", "priority", "issuetype", "labels", "created", "updated", "description", "comment"],
+  detailWidth: 85,
   filters: ["assignee"],
   colors: { categories: { new: "accent", indeterminate: "working", done: "ansi2" }, statuses: {} },
   agent: { command: ["pi"], prompt: "", folder: "~", context: ["issuetype", "status", "priority", "labels", "description", "comment"], skills: { global: ["~/.claude/skills", "~/.agents/skills"], local: [".claude/skills", ".agents/skills"], default: [] } }
@@ -376,7 +377,7 @@ function parseConfig(text2, source) {
   if (text2 === null) return DEFAULT_CONFIG;
   const raw = parseJson(text2, source);
   const unknown = Object.keys(raw).filter((k) => !Object.hasOwn(DEFAULT_CONFIG, k));
-  if (unknown.length) throw new ConfigError(`${source}: unknown key "${unknown[0]}" (expected credentials, boards, card, detail, filters, colors, agent)`);
+  if (unknown.length) throw new ConfigError(`${source}: unknown key "${unknown[0]}" (expected credentials, boards, card, detail, detailWidth, filters, colors, agent)`);
   const credentials = raw.credentials ?? DEFAULT_CONFIG.credentials;
   if (typeof credentials !== "string" || !credentials) throw new ConfigError(`${source}: "credentials" must be a file path`);
   const boards = raw.boards ?? DEFAULT_CONFIG.boards;
@@ -385,9 +386,11 @@ function parseConfig(text2, source) {
   if (!Array.isArray(card) || !card.length || !card.every((f) => typeof f === "string" && f)) throw new ConfigError(`${source}: "card" must be a non-empty array of field ids`);
   const detail = raw.detail ?? DEFAULT_CONFIG.detail;
   if (!Array.isArray(detail) || !detail.length || !detail.every((f) => typeof f === "string" && f)) throw new ConfigError(`${source}: "detail" must be a non-empty array of field ids`);
+  const detailWidth = raw.detailWidth ?? DEFAULT_CONFIG.detailWidth;
+  if (typeof detailWidth !== "number" || !(detailWidth >= 30 && detailWidth <= 100)) throw new ConfigError(`${source}: "detailWidth" must be a number from 30 to 100 (percent of the pane's width)`);
   const filters = raw.filters ?? DEFAULT_CONFIG.filters;
   if (!Array.isArray(filters) || !filters.every((f) => typeof f === "string" && f)) throw new ConfigError(`${source}: "filters" must be an array of field ids`);
-  return { credentials, boards, card, detail, filters, colors: parseColors(raw.colors, source), agent: parseAgent(raw.agent, source) };
+  return { credentials, boards, card, detail, detailWidth, filters, colors: parseColors(raw.colors, source), agent: parseAgent(raw.agent, source) };
 }
 function parseColor(v, key, source) {
   if (typeof v === "string" && (v === "none" || THEME_COLORS.includes(v) || /^#(?:[0-9a-f]{6}|[0-9a-f]{8})$/i.test(v))) return v;
@@ -467,7 +470,7 @@ async function loadConfig() {
   const { path, text: text2 } = await locateConfig();
   return { config: parseConfig(text2, path), path, text: text2 };
 }
-var serializeConfig = (c) => JSON.stringify({ credentials: c.credentials, boards: c.boards, card: c.card, detail: c.detail, filters: c.filters, colors: c.colors, agent: c.agent }, null, 2) + "\n";
+var serializeConfig = (c) => JSON.stringify({ credentials: c.credentials, boards: c.boards, card: c.card, detail: c.detail, detailWidth: c.detailWidth, filters: c.filters, colors: c.colors, agent: c.agent }, null, 2) + "\n";
 async function saveConfig(loaded, next) {
   const text2 = serializeConfig(parseConfig(serializeConfig(next), loaded.path));
   try {
@@ -949,7 +952,7 @@ var Jira = class extends View {
       this.agentFolderInput.set_value(config.agent.folder);
       this.refreshAgents(cx2);
       for (const [list] of LISTS) this.fieldInput[list].set_value("");
-      this.settings = { boards: config.boards, card: config.card, detail: config.detail, filters: config.filters, context: config.agent.context, colors: config.colors, skills: config.agent.skills, available: [], boardsError: null, error, saving: false };
+      this.settings = { boards: config.boards, card: config.card, detail: config.detail, filters: config.filters, context: config.agent.context, colors: config.colors, skills: config.agent.skills, detailWidth: config.detailWidth, available: [], boardsError: null, error, saving: false };
       cx2.notify();
       try {
         const creds = await loadCredentials(config);
@@ -968,7 +971,7 @@ var Jira = class extends View {
     this.draft(cx, { saving: true, error: null });
     cx.spawn(async (cx2) => {
       try {
-        await saveConfig(snapshot, { credentials: this.credsInput.value().trim(), boards: d.boards, card: d.card, detail: d.detail, filters: d.filters, colors: d.colors, agent: this.agentDraft(d) });
+        await saveConfig(snapshot, { credentials: this.credsInput.value().trim(), boards: d.boards, card: d.card, detail: d.detail, filters: d.filters, detailWidth: d.detailWidth, colors: d.colors, agent: this.agentDraft(d) });
         if (g === this.settingsGen) this.closeSettings(cx2);
         this.reload(cx2);
       } catch (e) {
@@ -1428,7 +1431,7 @@ var Jira = class extends View {
     const body = v.kind === "loading" ? div().py(24).text_color(t.muted).child("Loading\u2026") : v.kind === "error" ? div().px(12).py(8).rounded(6).border_1().border_color(t.blocked).bg(tint(t.blocked, 0.08)).text_color(t.blocked).child(v.message) : this.detailBody(v.card, d);
     const failure = d.error ? div().px(12).py(8).rounded(6).border_1().border_color(t.blocked).bg(tint(t.blocked, 0.08)).text_color(t.blocked).child(d.error) : null;
     const footer = h_flex().flex_none().gap(16).items_center().px(24).py(10).border_t_1().border_color(t.border).bg(t.surface).text_size(12).text_color(t.dim).child(div().flex_1().min_w_0().truncate().child(stamps.join("  \xB7  "))).child(d.pending ? div().flex_none().text_color(t.working).child("Saving\u2026") : div().flex_none().child(d.editing || d.picker ? "Esc to cancel" : "Esc to close"));
-    const panel = v_flex().id("detail").track_focus(this.detailFocus).w("85%").max_w(720).max_h("85%").rounded(12).overflow_hidden().bg(t.popover).border_1().border_color(t.border).shadow_lg().text_size(13).on_key_down((e, cx) => {
+    const panel = v_flex().id("detail").track_focus(this.detailFocus).w(`${this.config?.detailWidth ?? DEFAULT_CONFIG.detailWidth}%`).max_h("85%").rounded(12).overflow_hidden().bg(t.popover).border_1().border_color(t.border).shadow_lg().text_size(13).on_key_down((e, cx) => {
       if (e.key === "escape") d.editing || d.picker ? this.cancelEdit(cx) : this.closeDetail(cx);
     }).on_mouse_down("left", (_, cx) => cx.stop_propagation()).on_mouse_up("left", (_, cx) => cx.stop_propagation()).child(header).child(v_flex().id("detail-body").flex_1().min_h_0().overflow_y_scroll().px(24).py(20).gap(12).when(!!failure && v.kind === "ready", (e) => e.child(failure)).child(body)).child(footer);
     return div().id("detail-backdrop").absolute().inset(0).flex().items_center().justify_center().bg("#00000099").on_mouse_down("left", (_, cx) => {
