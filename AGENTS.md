@@ -45,9 +45,12 @@ scripts/docs-shots          # regenerate docs/img/*.png; needs the running Herdr
 "jira docs" tab, crops to the Jira pane, and restores your config and tab. Look
 at the images before committing: none may show a home path or host name.
 
-A push to `main` deploys the `dev` version, and a `v*` tag deploys its
-major.minor (v0.1.3 is `0.1`) as `latest`. Both write the `gh-pages` branch.
-Never build or deploy to `gh-pages` locally.
+A push to `main` deploys the `dev` version. A `v*` tag deploys its own
+version (v0.1.3 is `0.1.3`) with the aliases `0.1` and `latest`, and hides
+the older `0.1.x` versions from the version menu while keeping their URLs.
+To redeploy a tag, run the docs workflow by hand:
+`gh workflow run docs.yml -f tag=v0.1.3`. Every deploy writes the `gh-pages`
+branch. Never build or deploy to `gh-pages` locally.
 
 ## Test
 
