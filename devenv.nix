@@ -8,8 +8,16 @@
     npm.install.enable = true;
   };
 
+  # MkDocs and mike for the docs site. requirements-docs.txt is also what CI installs.
+  languages.python = {
+    enable = true;
+    venv.enable = true;
+    venv.requirements = ./requirements-docs.txt;
+  };
+
   # jq: scripts/dev-load parses herdr-app JSON. zip: scripts/release-assets.
-  packages = [ pkgs.jq pkgs.zip ];
+  # imagemagick: scripts/docs-shots crops the screenshots.
+  packages = [ pkgs.jq pkgs.zip pkgs.imagemagick ];
 
   enterTest = ''
     npm run build

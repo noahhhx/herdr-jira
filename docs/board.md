@@ -5,7 +5,12 @@ one column with `‹` and `›`. `↻` reloads the board, and **⚑ Report issue
 opens a new GitHub issue. The mod remembers the last board and sprint you
 opened.
 
+![A sprint's cards in four columns](img/board.png)
+
 Click a card to open the issue in an overlay with its description and comments.
+
+![The issue overlay with its description and comments](img/issue.png)
+
 Press Esc, click `✕`, or click outside the overlay to close it. **Open in Jira**
 takes you to the issue in your browser. Right-click a card for the same actions
 and the agent ones.
@@ -14,6 +19,8 @@ Below the sprints, a row of chips filters the cards, by assignee unless you
 configure other fields. Select values to show only the matching cards, and
 press **Clear** to show them all again. While a filter is on, each column counts
 `shown / total`.
+
+![The board filtered to one assignee, with Clear next to the chips](img/filter.png)
 
 ## Commands
 

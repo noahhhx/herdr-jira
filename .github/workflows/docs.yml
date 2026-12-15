@@ -1,0 +1,52 @@
+name: docs
+
+on:
+  pull_request:
+    paths: [docs/**, mkdocs.yml, requirements-docs.txt, .github/workflows/docs.yml]
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+# Deploys all write to gh-pages; never let two race.
+concurrency:
+  group: docs-deploy
+  cancel-in-progress: false
+
+jobs:
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements-docs.txt
+      - run: pip install -r requirements-docs.txt
+      - name: Build
+        if: github.event_name == 'pull_request'
+        run: mkdocs build --strict
+      - name: Configure git
+        if: github.event_name == 'push'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+      - name: Deploy dev
+        if: github.event_name == 'push' && github.ref_type == 'branch'
+        run: |
+          mike deploy --push --update-aliases dev
+          if ! mike list | grep -q '\blatest\b'; then
+            mike set-default --push dev
+          fi
+      - name: Deploy release
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        run: |
+          tag=${GITHUB_REF_NAME#v}
+          version=$(echo "$tag" | cut -d. -f1,2)
+          mike deploy --push --update-aliases "$version" latest
+          mike set-default --push latest

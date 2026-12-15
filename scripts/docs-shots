@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# Regenerate the screenshots in docs/img/ from the real mod, fed by the fake Jira.
+#
+#   scripts/docs-shots
+#
+# Needs the running Herdr window. For each shot it opens a "jira docs" tab, drives
+# the mod with `herdr-app do jira.<command>`, saves the window, crops it to the Jira
+# pane (the sidebar and tab bar hold private names and never reach a committed
+# image), and closes the tab. It installs the mod pointed at the fake Jira and, on
+# exit, reinstalls it with your own config and reselects the tab you had open.
+set -euo pipefail
+
+repo=$(cd "$(dirname "$0")/.." && pwd)
+cd "$repo"
+if ! command -v npm >/dev/null || ! command -v jq >/dev/null || ! command -v magick >/dev/null || [[ ! -d node_modules ]]; then
+  exec devenv shell -- "$repo/scripts/docs-shots" "$@"
+fi
+
+tab_name="jira docs"
+fake=http://127.0.0.1:8737
+out=$repo/docs/img
+work=$(mktemp -d)
+mkdir -p "$out"
+
+fake_pid=
+tab=
+orig_tab=$(herdr-app status | jq -r '.tab')
+
+cleanup() {
+  set +e
+  [[ -n $tab ]] && herdr-app do tab.close --id "$tab" --confirmed true >/dev/null 2>&1
+  [[ -n $fake_pid ]] && kill "$fake_pid" 2>/dev/null
+  scripts/dev-load >/dev/null 2>&1 || echo "warning: scripts/dev-load failed; rerun it to restore your config" >&2
+  herdr-app do tab.select --id "$orig_tab" >/dev/null 2>&1
+  rm -rf "$work"
+}
+trap cleanup EXIT
+
+if ! curl -s -o /dev/null "$fake/"; then
+  node test/fake-jira.mjs >"$work/fake.log" 2>&1 &
+  fake_pid=$!
+  for _ in $(seq 50); do
+    curl -s -o /dev/null "$fake/" && break
+    sleep 0.1
+  done
+fi
+curl -fsS -X POST "$fake/__fake/reset" >/dev/null
+
+scripts/dev-load --fake
+
+# Crop a full-window shot to the Jira pane. The pane has a 1px focus border of one
+# exact colour: the rightmost pixel in the middle row that differs from the window
+# background (the pixel at the far right edge).
+crop() {
+  local src=$1 dst=$2 # $3: percent of the height to keep
+  local w h row bg x color bbox bw
+  w=$(magick identify -format %w "$src")
+  h=$(magick identify -format %h "$src")
+  row=$((h / 2))
+  px() { magick "$src" -format "%[hex:p{$1,$row}]" info:; }
+  bg=$(px $((w - 1)))
+  x=$((w - 2))
+  while ((x > 0)) && [[ $(px "$x") == "$bg" ]]; do x=$((x - 1)); done
+  color=$(px "$x")
+  bbox=$(magick "$src" -fill black +opaque "#$color" -format %@ info:)
+  bw=${bbox%%x*}
+  if ((bw * 2 < w)); then
+    echo "docs-shots: pane bbox $bbox looks wrong for a ${w}x${h} frame (border #$color)" >&2
+    return 1
+  fi
+  # Shave 2px so the border stays out, keep the top $3 percent (the board is mostly
+  # empty below its cards), and cap the width.
+  magick "$src" -crop "$bbox" +repage -shave 2x2 -gravity north -crop "100%x${3:-100}%+0+0" +repage \
+    -resize '1600x>' "$dst"
+}
+
+shoot() {
+  local name=$1 keep=$2
+  shift 2
+  tab=$(herdr-app do tab.new --name "$tab_name" --mod jira | jq -r '.tab')
+  sleep 3
+  local cmd
+  for cmd in "$@"; do
+    herdr-app do "$cmd" >/dev/null
+    sleep 1.5
+  done
+  herdr-app shot "$work/$name-full.png"
+  crop "$work/$name-full.png" "$out/$name.png" "$keep"
+  herdr-app do tab.close --id "$tab" --confirmed true >/dev/null
+  tab=
+  echo "shot: docs/img/$name.png"
+}
+
+# shoot NAME PERCENT_OF_HEIGHT_TO_KEEP [COMMAND...]
+#
+# Not shot: the settings panel prints the mod's install path (your home directory),
+# and the send dialog shows the remembered folder, which is whatever you last typed.
+shoot board 48
+shoot issue 100 jira.open:DEMO-1
+shoot filter 48 "jira.filter:assignee:Fake Tester"
+
+herdr-app status | jq -e '.errors == []' >/dev/null

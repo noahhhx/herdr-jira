@@ -30,6 +30,25 @@ The first `scripts/dev-load` writes type declarations for Herdr's runtime to
 `mods/jira/gpui-kit.d.ts`. The file is gitignored, and editors find it through
 `tsconfig.json`. Screenshots go to `dist/`, which is also gitignored.
 
+## Docs
+
+The site is MkDocs Material over `docs/`, versioned with mike on GitHub Pages.
+`devenv shell` installs `requirements-docs.txt`, which CI installs too.
+
+```sh
+mkdocs serve                # live preview on http://127.0.0.1:8000
+mkdocs build --strict       # what pull requests run; must have no warnings
+scripts/docs-shots          # regenerate docs/img/*.png; needs the running Herdr
+```
+
+`scripts/docs-shots` points the mod at the fake Jira, shoots it in a temporary
+"jira docs" tab, crops to the Jira pane, and restores your config and tab. Look
+at the images before committing: none may show a home path or host name.
+
+A push to `main` deploys the `dev` version, and a `v*` tag deploys its
+major.minor (v0.1.3 is `0.1`) as `latest`. Both write the `gh-pages` branch.
+Never build or deploy to `gh-pages` locally.
+
 ## Test
 
 ```sh

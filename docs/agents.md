@@ -1,5 +1,7 @@
 # Send an issue to an agent
 
+![The issue overlay, with Send to agent… at the top right](img/issue.png)
+
 **Send to agent…** is in the card menu and in the issue overlay. It opens a
 dialog where you pick an installed agent, a folder, the issue fields to
 include, and any extra instructions. The folder can be typed, browsed, or one of

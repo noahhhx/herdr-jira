@@ -36,6 +36,8 @@ herdr-app do tab.new --name Jira --mod jira
 
 ## Learn more
 
+The docs are at <https://noahhhx.github.io/herdr-jira/>, or read them here:
+
 - [Install and open](docs/install.md), by hand, with a key, or from a tab-bar button
 - [Use the board](docs/board.md), and drive it with commands
 - [Send an issue to an agent](docs/agents.md)
