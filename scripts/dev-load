@@ -6,6 +6,7 @@
 #                             and save a screenshot; prints the PNG path
 #   scripts/dev-load --fake   point the mod at the fake Jira (npm run fake, port 8737)
 #                             instead of your real config; a plain run undoes it
+#                             (HERDR_JIRA_DEV_CONFIG='{"card":[...]}' adds config keys)
 #
 # Safe to rerun: installs replace files in place and the app reloads the mod.
 set -euo pipefail
@@ -41,7 +42,8 @@ mkdir -p "$dest"
 if ((fake)); then
   jq -n '{site: "http://127.0.0.1:8737", email: "fake@example.com", token: "fake-token", project: "DEMO"}' >"$dest/dev-credentials.json"
   chmod 600 "$dest/dev-credentials.json"
-  jq -n --arg c "$dest/dev-credentials.json" '{credentials: $c}' >"$dest/dev.json"
+  # HERDR_JIRA_DEV_CONFIG='{"card": [...]}' adds config keys (card, detail, ...) to dev.json.
+  jq -n --arg c "$dest/dev-credentials.json" --argjson extra "${HERDR_JIRA_DEV_CONFIG:-{\}}" '{credentials: $c} + $extra' >"$dest/dev.json"
   echo "fake: mod reads dev.json -> 127.0.0.1:8737 (run: npm run fake)"
 else
   rm -f "$dest/dev.json" "$dest/dev-credentials.json"

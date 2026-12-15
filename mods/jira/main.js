@@ -64,8 +64,22 @@ function parseComments(v) {
   if (!Array.isArray(list)) return [];
   return list.filter((c) => typeof c === "object" && c !== null).map((c) => ({ author: renderGeneric(c.author) || "Unknown", created: renderDate(c.created), body: renderDescription(c.body) }));
 }
+var plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
+function renderDev(dev) {
+  if (!dev) return "";
+  const first = dev.prs ? plural(dev.prs, "PR") + (dev.prState ? ` ${dev.prState.toLowerCase()}` : "") : dev.branches ? plural(dev.branches, "branch", "branches") : "";
+  const parts = [first, dev.commits ? plural(dev.commits, "commit") : ""].filter(Boolean);
+  return parts.length ? `\u2442 ${parts.join(" \xB7 ")}` : "";
+}
+function mayHaveDev(card) {
+  const v = card.fields.customfield_10000;
+  if (typeof v === "string") return v.trim() !== "{}" && v.trim() !== "";
+  if (typeof v === "object" && v !== null) return Object.keys(v).length > 0;
+  return true;
+}
 var generic = (jiraField, label2) => ({ jiraField, label: label2, render: renderGeneric });
 var FIELDS = {
+  development: { jiraField: "customfield_10000", label: "Development", render: (_, card) => renderDev(card.dev) },
   key: generic("key", "Key"),
   summary: generic("summary", "Summary"),
   status: generic("status", "Status"),
@@ -94,7 +108,7 @@ function filterValues(id, card) {
 }
 function renderField(id, card) {
   const d = def(id);
-  return d.render(d.jiraField === "key" ? card.key : card.fields[d.jiraField]);
+  return d.render(d.jiraField === "key" ? card.key : card.fields[d.jiraField], card);
 }
 
 // src/agent.ts
@@ -318,6 +332,31 @@ async function loadCredentials(config) {
 import { exec as exec2, writeTextFile as writeTextFile2, readTextFile as readTextFile2 } from "herdr";
 var JiraError = class extends Error {
 };
+var count = (v) => typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0;
+var str = (v) => typeof v === "string" ? v : "";
+var obj = (v) => typeof v === "object" && v !== null && !Array.isArray(v) ? v : {};
+var prState = (v) => v === "OPEN" || v === "MERGED" || v === "DECLINED" ? v : null;
+function parseDevSummary(json) {
+  const s = obj(obj(json).summary);
+  const instances = /* @__PURE__ */ new Set();
+  for (const k of ["pullrequest", "branch", "repository"]) for (const [name, v] of Object.entries(obj(obj(s[k]).byInstanceType))) if (count(obj(v).count)) instances.add(name);
+  const pr = obj(s.pullrequest).overall;
+  const prs = count(obj(pr).count);
+  return { prs, prState: prs ? prState(obj(pr).state) : null, branches: count(obj(obj(s.branch).overall).count), commits: count(obj(obj(s.repository).overall).count), instances: [...instances] };
+}
+function parseDevDetail(json) {
+  const out = { pullRequests: [], branches: [] };
+  const detail = obj(json).detail;
+  for (const d of Array.isArray(detail) ? detail : []) {
+    for (const p of Array.isArray(obj(d).pullRequests) ? obj(d).pullRequests : []) {
+      out.pullRequests.push({ title: str(obj(p).name) || str(obj(p).id), status: prState(obj(p).status), source: str(obj(obj(p).source).branch), destination: str(obj(obj(p).destination).branch), url: str(obj(p).url), repo: str(obj(p).repositoryName) });
+    }
+    for (const b of Array.isArray(obj(d).branches) ? obj(d).branches : []) {
+      out.branches.push({ name: str(obj(b).name), repo: str(obj(obj(b).repository).name), url: str(obj(b).url) || str(obj(obj(b).repository).url) });
+    }
+  }
+  return out;
+}
 var PAGE = 100;
 var JiraClient = class {
   constructor(creds) {
@@ -405,10 +444,20 @@ var JiraClient = class {
     return lists.flat().filter((i) => !seen.has(i.key) && !!seen.add(i.key)).map((i) => this.toCard(i));
   }
   toCard(i) {
-    return { key: String(i.key), statusId: String(i.fields?.status?.id ?? ""), fields: i.fields ?? {} };
+    return { id: String(i.id ?? ""), key: String(i.key), statusId: String(i.fields?.status?.id ?? ""), fields: i.fields ?? {} };
   }
   async issue(key, fields) {
     return this.toCard(await this.request("GET", `/rest/api/3/issue/${encodeURIComponent(key)}`, { fields: fields.join(",") }));
+  }
+  // Jira's undocumented dev-status endpoints (the Development panel); they take the numeric issue id.
+  async devSummary(issueId) {
+    return parseDevSummary(await this.request("GET", "/rest/dev-status/latest/issue/summary", { issueId }));
+  }
+  // Pull requests and branches from each instance in `instances`, one call per instance and data type.
+  async devDetail(issueId, instances) {
+    const calls = instances.flatMap((applicationType) => ["pullrequest", "branch"].map((dataType) => this.request("GET", "/rest/dev-status/latest/issue/detail", { issueId, applicationType, dataType }).then(parseDevDetail)));
+    const parts = await Promise.all(calls);
+    return { pullRequests: parts.flatMap((p) => p.pullRequests), branches: parts.flatMap((p) => p.branches) };
   }
   async transitions(key) {
     const r = await this.request("GET", `/rest/api/3/issue/${encodeURIComponent(key)}/transitions`);
@@ -453,13 +502,14 @@ var LISTS = [
 ];
 var ISSUES_URL = "https://github.com/noahhhx/herdr-jira/issues/new/choose";
 var CLICK_SLOP = 4;
+var DEV_CONCURRENCY = 4;
 var sameArgv = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
-var CONTEXT_FIELDS = KNOWN_FIELDS.filter((id) => id !== "key" && id !== "summary");
+var CONTEXT_FIELDS = KNOWN_FIELDS.filter((id) => id !== "key" && id !== "summary" && id !== "development");
 var RECENT_FOLDERS = 5;
 var HEADER_FIELDS2 = /* @__PURE__ */ new Set(["key", "summary", "issuetype", "status"]);
 var FOOTER_FIELDS = /* @__PURE__ */ new Set(["created", "updated"]);
 var PERSON_FIELDS = /* @__PURE__ */ new Set(["assignee", "reporter"]);
-var LONG_FIELDS = /* @__PURE__ */ new Set(["description", "comment"]);
+var LONG_FIELDS = /* @__PURE__ */ new Set(["description", "comment", "development"]);
 var EDITABLE_FIELDS = /* @__PURE__ */ new Set(["labels", "description", "comment"]);
 var PRIORITY_TONE = { Highest: "blocked", High: "blocked", Medium: "working", Low: "accent", Lowest: "accent" };
 var tint = (c, alpha) => `${c.slice(0, 7)}${Math.round(alpha * 255).toString(16).padStart(2, "0")}`;
@@ -531,6 +581,15 @@ var Jira = class extends View {
   }
   // `at` stays null until the root, which the pointer is measured against, sees the press
   detailGen = 0;
+  devSummaries = /* @__PURE__ */ new Map();
+  // issue id -> its development summary, kept across board refreshes until a reload
+  devQueue = [];
+  // cards waiting for a summary
+  devPending = /* @__PURE__ */ new Set();
+  // ids queued or in flight
+  devWorkers = 0;
+  devEpoch = 0;
+  // bumped by every reload; a summary fetched before it is dropped
   detailFocus;
   // so Esc reaches the overlay
   commentInput;
@@ -605,6 +664,36 @@ var Jira = class extends View {
     this.drag = null;
     this.scrollGrab = null;
     cx.notify();
+    if (state.kind === "ready") this.fillDev(cx, state.cards);
+  }
+  // Fetch development summaries for cards that may have some, after the board has rendered: a few at a time, failures just leave no badge.
+  fillDev(cx, cards) {
+    const client = this.client;
+    if (!client || !this.config?.card.includes("development")) return;
+    for (const c of cards) {
+      if (c.id && mayHaveDev(c) && !this.devSummaries.has(c.id) && !this.devPending.has(c.id)) {
+        this.devPending.add(c.id);
+        this.devQueue.push(c);
+      }
+    }
+    while (this.devWorkers < DEV_CONCURRENCY && this.devQueue.length) {
+      this.devWorkers++;
+      const epoch = this.devEpoch;
+      cx.spawn(async (cx2) => {
+        for (let c = this.devQueue.shift(); c; c = this.devQueue.shift()) {
+          try {
+            const dev = await client.devSummary(c.id);
+            if (epoch === this.devEpoch) {
+              this.devSummaries.set(c.id, dev);
+              cx2.notify();
+            }
+          } catch {
+          }
+          this.devPending.delete(c.id);
+        }
+        this.devWorkers--;
+      });
+    }
   }
   ready() {
     return this.state.kind === "ready" ? this.state : null;
@@ -627,6 +716,10 @@ var Jira = class extends View {
     this.run(cx, "Loading boards\u2026", async (gen) => {
       this.config = (await loadConfig()).config;
       const creds = await loadCredentials(this.config);
+      this.devEpoch++;
+      this.devSummaries.clear();
+      this.devQueue = [];
+      this.devPending.clear();
       this.site = creds.site;
       this.client = new JiraClient(creds);
       const boards = await this.loadBoards(this.config, creds.project);
@@ -734,7 +827,7 @@ var Jira = class extends View {
     const config = this.config;
     if (!client || !config || !this.ready()) return;
     const gen = ++this.detailGen;
-    this.overlay = { kind: "detail", key, gen, view: { kind: "loading" }, editing: null, picker: null, pending: null, error: null };
+    this.overlay = { kind: "detail", key, gen, view: { kind: "loading" }, dev: config.detail.includes("development") ? { kind: "loading" } : null, editing: null, picker: null, pending: null, error: null };
     for (const input of [this.commentInput, this.descriptionInput, this.labelInput, this.assigneeInput]) input.set_value("");
     this.detailFocus.focus();
     cx.notify();
@@ -746,6 +839,17 @@ var Jira = class extends View {
         view = { kind: "error", message: messageOf(e) };
       }
       this.patchDetail(cx2, gen, { view });
+      if (view.kind === "ready" && this.detail?.dev) {
+        let dev;
+        try {
+          const id = view.card.id;
+          const summary = this.devSummaries.get(id) ?? await client.devSummary(id);
+          dev = { kind: "ready", detail: summary.instances.length ? await client.devDetail(id, summary.instances) : { pullRequests: [], branches: [] } };
+        } catch (e) {
+          dev = { kind: "error", message: messageOf(e) };
+        }
+        this.patchDetail(cx2, gen, { dev });
+      }
     });
   }
   closeDetail(cx) {
@@ -1041,6 +1145,20 @@ var Jira = class extends View {
       return h_flex().gap(12).items_stretch().child(v_flex().items_center().flex_none().child(avatar(c.author, 28)).when(!last, (e) => e.child(div().w(1).flex_1().mt(6).mb(2).bg(t.border)))).child(v_flex().flex_1().min_w_0().gap(4).pt(4).when(!last, (e) => e.pb(20)).child(h_flex().gap(8).items_center().child(div().font_semibold().text_color(t.foreground).child(c.author)).child(div().text_size(12).text_color(t.dim).child(c.created))).child(paragraphs(c.body)));
     }))).child(v_flex().gap(8).child(this.textArea(this.commentInput, busy)).child(h_flex().justify_end().child(this.actionButton("comment-add", "Comment", true, busy, (cx) => this.mutate(cx, { kind: "comment", text: this.commentInput.value() })))));
   }
+  // Pull requests, then branches, each opening in the browser.
+  devSection(dev) {
+    const t = theme();
+    const tone = (s) => s === "MERGED" ? t.done : s === "OPEN" ? t.working : s === "DECLINED" ? t.blocked : t.muted;
+    const row = (id, url, children) => v_flex().id(id).gap(2).px(8).py(6).ml(-8).rounded(6).when(!!url, (e) => e.cursor_pointer().hover((h) => h.bg(t.hover)).on_click((_, cx) => cx.open_url(url))).children(children);
+    const body = dev.kind === "loading" ? div().text_color(t.muted).child("Loading\u2026") : dev.kind === "error" ? div().text_size(12).text_color(t.muted).child(`Couldn't load development info: ${dev.message}`) : !dev.detail.pullRequests.length && !dev.detail.branches.length ? div().text_color(t.dim).child("No development info") : v_flex().gap(4).children(dev.detail.pullRequests.map((p, i) => row(`dev-pr-${i}`, p.url, [
+      h_flex().gap(8).items_center().child(div().min_w_0().flex_1().truncate().text_color(t.foreground).child(p.title)).when(!!p.status, (e) => e.child(div().px(8).py(1).rounded_full().flex_none().bg(tint(tone(p.status), 0.14)).text_size(11).font_semibold().text_color(tone(p.status)).child(p.status.toLowerCase()))),
+      div().text_size(12).text_color(t.muted).child([p.source && p.destination ? `${p.source} \u2192 ${p.destination}` : "", p.repo].filter(Boolean).join("  \xB7  "))
+    ]))).children(dev.detail.branches.map((b, i) => row(`dev-branch-${i}`, b.url, [
+      h_flex().gap(8).items_center().child(div().text_color(t.dim).child("\u2442")).child(div().min_w_0().flex_1().truncate().text_color(t.foreground).child(b.name)),
+      ...b.repo ? [div().text_size(12).text_color(t.muted).child(b.repo)] : []
+    ])));
+    return v_flex().gap(10).child(caption(label("development"))).child(body);
+  }
   // The assignee value is a button that opens the picker below it.
   assigneeEditor(card, d, text2) {
     const t = theme();
@@ -1051,11 +1169,11 @@ var Jira = class extends View {
   // The scrolling middle: a two-column property grid, then the description and comments, with a rule between sections.
   detailBody(card, d) {
     const t = theme();
-    const fields = this.config.detail.filter((id) => !HEADER_FIELDS2.has(id) && !FOOTER_FIELDS.has(id)).map((id) => ({ id, text: renderField(id, card) })).filter((r) => r.text || EDITABLE_FIELDS.has(r.id));
+    const fields = this.config.detail.filter((id) => !HEADER_FIELDS2.has(id) && !FOOTER_FIELDS.has(id)).map((id) => ({ id, text: renderField(id, card) })).filter((r) => r.text || EDITABLE_FIELDS.has(r.id) || r.id === "development" && d.dev);
     const props = fields.filter((r) => !LONG_FIELDS.has(r.id));
     const sections = [
       ...props.length ? [h_flex().flex_wrap().gap_y(18).children(props.map((r) => v_flex().w(r.id === "labels" ? "100%" : "50%").pr(16).gap(6).child(caption(label(r.id))).child(r.id === "labels" ? this.labelsEditor(card, d) : r.id === "assignee" ? this.assigneeEditor(card, d, r.text) : this.detailValue(r.id, r.text))))] : [],
-      ...fields.filter((r) => LONG_FIELDS.has(r.id)).map((r) => r.id === "comment" ? this.commentThread(card, d) : r.id === "description" ? this.descriptionSection(card, d, r.text) : v_flex().gap(10).child(caption(label(r.id))).child(paragraphs(r.text)))
+      ...fields.filter((r) => LONG_FIELDS.has(r.id)).map((r) => r.id === "comment" ? this.commentThread(card, d) : r.id === "development" ? this.devSection(d.dev) : r.id === "description" ? this.descriptionSection(card, d, r.text) : v_flex().gap(10).child(caption(label(r.id))).child(paragraphs(r.text)))
     ];
     return v_flex().gap(20).children(sections.map((s, i) => i ? s.pt(20).border_t_1().border_color(t.border) : s));
   }
@@ -1454,7 +1572,8 @@ var Jira = class extends View {
   }
   cardBody(card) {
     const t = theme();
-    const lines = this.config.card.map((id) => ({ id, text: renderField(id, card) })).filter((l) => l.text);
+    const shown = card.dev ? card : { ...card, dev: this.devSummaries.get(card.id) };
+    const lines = this.config.card.map((id) => ({ id, text: renderField(id, shown) })).filter((l) => l.text);
     return v_flex().gap(2).p(8).rounded(6).bg(t.raised).border_1().border_color(t.border).children(lines.map((l) => div().text_color(l.id === "summary" ? t.foreground : t.muted).child(l.text)));
   }
   card(s, card, column, agent) {
