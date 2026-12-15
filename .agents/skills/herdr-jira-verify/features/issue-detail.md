@@ -12,6 +12,8 @@ comment, opens the issue in Jira, or sends it to an agent.
 - `detail-labels` adds and removes labels.
 - `detail-description` edits the description.
 - `detail-comment` adds a comment.
+- `detail-select-text` selects and copies text in the description,
+  comments, and other long fields (selectable `TextView`s).
 - `detail-assign` searches people and assigns, or picks `Unassigned`.
 - `detail-open-in-jira` opens the issue in the browser.
 - `detail-context-menu` right-clicking a card offers the same actions.
