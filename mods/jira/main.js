@@ -1,7 +1,7 @@
 // src/main.ts
 import { View, div } from "gpui-kit";
 import { Input, InputState, Textarea, TextareaState, h_flex, v_flex } from "gpui-base";
-import { exec as exec2, hc, knownAgents, nextCommand, notify, panes, pickFolder, run, spaces, terminals } from "herdr";
+import { exec as exec2, hc, knownAgents, nextCommand, notify, panes, pickFolder, run, settings, spaces, terminals } from "herdr";
 
 // src/fields.ts
 function renderGeneric(value) {
@@ -502,6 +502,13 @@ var Jira = class extends View {
   // bumped by every load; a result from an older one is dropped
   drag = null;
   // a card being dragged, the column under the pointer, the pointer in the root; `press` tells a click from a drag
+  scroll = /* @__PURE__ */ new Map();
+  // each column's script-owned scroll, in layout px
+  scrollGrab = null;
+  barShown = /* @__PURE__ */ new Set();
+  // columns whose scrollbar is showing
+  barHide = /* @__PURE__ */ new Map();
+  // each column's pending hide
   overlay = null;
   // the issue, the send dialog or the card menu over the board; opening one replaces the other
   get detail() {
@@ -581,6 +588,7 @@ var Jira = class extends View {
   set(cx, state) {
     this.state = state;
     this.drag = null;
+    this.scrollGrab = null;
     cx.notify();
   }
   ready() {
@@ -1204,17 +1212,30 @@ var Jira = class extends View {
   render() {
     const t = theme();
     const root = v_flex().id("jira").size_full().bg(t.surface).p(10).gap(8).text_size(13).relative().on_mouse_move((e, cx) => {
+      const g = this.scrollGrab;
+      if (g) {
+        const dy = this.zoomed(e.position.y - g.startY);
+        const sc = this.scroll.get(g.column);
+        if (sc) this.setScroll(g.column, g.via === "pan" ? g.startOffset - dy : g.startOffset + dy * sc.content / sc.viewport, cx);
+        return;
+      }
       const d2 = this.drag;
       if (!d2 || d2.at?.x === e.local_position.x && d2.at.y === e.local_position.y) return;
       this.drag = { ...d2, at: e.local_position };
       cx.notify();
-    }).on_mouse_up("left", (_, cx) => this.endDrag(cx)).on_mouse_down("right", (e, cx) => {
+    }).on_mouse_up("left", (_, cx) => {
+      this.endDrag(cx);
+      this.endScrollGrab(cx);
+    }).on_mouse_up("middle", (_, cx) => this.endScrollGrab(cx)).on_mouse_down("right", (e, cx) => {
       const m = this.menu;
       if (m && e.local_position) this.overlay = m.at ? null : { ...m, at: e.local_position };
       if (this.menu?.at) this.menuFocus.focus();
       cx.notify();
     }).on_hover((hovered, cx) => {
-      if (!hovered) this.endDrag(cx);
+      if (!hovered) {
+        this.endDrag(cx);
+        this.endScrollGrab(cx);
+      }
     });
     if (this.settings) return this.settingsPanel(this.settings);
     const s = this.state;
@@ -1286,6 +1307,43 @@ var Jira = class extends View {
     this.drag = null;
     cx.notify();
   }
+  zoomed(px) {
+    const z = settings().zoom;
+    return px / (typeof z === "number" && z > 0 ? z : 1);
+  }
+  clampScroll(sc) {
+    return Math.max(0, Math.min(sc.offset, sc.content - sc.viewport));
+  }
+  showBar(column, cx) {
+    this.barShown.add(column);
+    this.barHide.get(column)?.cancel();
+    this.barHide.set(column, cx.timer.after(1e3, (acx) => {
+      this.barHide.delete(column);
+      if (this.scrollGrab?.column === column) return;
+      this.barShown.delete(column);
+      acx.notify();
+    }));
+  }
+  setScroll(column, offset, cx) {
+    const sc = this.scroll.get(column) ?? { offset: 0, viewport: 0, content: 0 };
+    this.scroll.set(column, { ...sc, offset: this.clampScroll({ ...sc, offset }) });
+    this.showBar(column, cx);
+    cx.notify();
+  }
+  measure(column, key, px, cx) {
+    const sc = this.scroll.get(column) ?? { offset: 0, viewport: 0, content: 0 };
+    const size = this.zoomed(px);
+    if (sc[key] === size) return;
+    const next = { ...sc, [key]: size };
+    this.scroll.set(column, { ...next, offset: this.clampScroll(next) });
+    cx.notify();
+  }
+  endScrollGrab(cx) {
+    const g = this.scrollGrab;
+    if (!g) return;
+    this.scrollGrab = null;
+    this.showBar(g.column, cx);
+  }
   button(id, label2, onClick) {
     const t = theme();
     return div().id(id).px(8).py(3).rounded(6).cursor_pointer().flex_none().bg(t.raised).text_color(t.foreground).hover((h) => h.bg(t.hover)).on_click((_, cx) => onClick(cx)).child(label2);
@@ -1310,7 +1368,24 @@ var Jira = class extends View {
       cx.notify();
       if (Math.hypot(e.position.x - d.press.x, e.position.y - d.press.y) < CLICK_SLOP) this.openDetail(cx, d.key);
       else if (d.from !== index) this.move(cx, d.key, index);
-    }).child(div().text_color(t.muted).font_semibold().child(`${col.name} \xB7 ${cards.length === all.length ? cards.length : `${cards.length} / ${all.length}`}`)).child(v_flex().id(`col-${index}-cards`).flex_1().min_h_0().gap(6).overflow_y_scroll().children(cards.map((c) => this.card(s, c, index, tracked.get(c.key)))));
+    }).child(div().text_color(t.muted).font_semibold().child(`${col.name} \xB7 ${cards.length === all.length ? cards.length : `${cards.length} / ${all.length}`}`)).child(this.cardList(index, cards.map((c) => this.card(s, c, index, tracked.get(c.key)))));
+  }
+  cardList(index, cards) {
+    const t = theme();
+    const sc0 = this.scroll.get(index) ?? { offset: 0, viewport: 0, content: 0 };
+    const sc = { ...sc0, offset: 120 };
+    const offset = this.clampScroll(sc);
+    const max = sc.content - sc.viewport;
+    const thumb = Math.min(sc.viewport, Math.max(24, sc.viewport * sc.viewport / Math.max(1, sc.content)));
+    const grab = (via) => (e, cx) => {
+      this.scrollGrab = { column: index, via, startY: e.position.y, startOffset: offset };
+      this.showBar(index, cx);
+      cx.stop_propagation();
+      cx.notify();
+    };
+    return div().id(`col-${index}-scroll`).relative().flex_1().min_h_0().child(div().id(`col-${index}-cards`).size_full().overflow_hidden().on_size_change((size, cx) => this.measure(index, "viewport", size.height, cx)).on_scroll_wheel((e, cx) => this.setScroll(index, offset - e.delta.y, cx)).on_mouse_down("middle", grab("pan")).child(v_flex().relative().top(-offset).gap(6).on_size_change((size, cx) => this.measure(index, "content", size.height, cx)).children(cards))).when(max > 0 && true, (e) => e.child(
+      div().id(`col-${index}-thumb`).absolute().right(0).top(max > 0 ? offset / max * (sc.viewport - thumb) : 0).w(6).h(thumb).rounded(3).bg(this.scrollGrab?.via === "thumb" ? t.dim : t.border).on_mouse_down("left", grab("thumb"))
+    ));
   }
   cardBody(card) {
     const t = theme();
