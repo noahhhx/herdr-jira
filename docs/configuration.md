@@ -16,7 +16,12 @@ yourself. Every key is optional, and these are the defaults:
     "command": ["pi"],
     "prompt": "",
     "folder": "~",
-    "context": ["issuetype", "status", "priority", "labels", "description", "comment"]
+    "context": ["issuetype", "status", "priority", "labels", "description", "comment"],
+    "skills": {
+      "global": ["~/.claude/skills", "~/.agents/skills"],
+      "local": [".claude/skills", ".agents/skills"],
+      "default": []
+    }
   }
 }
 ```
@@ -32,6 +37,12 @@ yourself. Every key is optional, and these are the defaults:
 | `agent.prompt` | Text put before every issue. |
 | `agent.folder` | Where the agent starts until you pick another folder. `~/` works. |
 | `agent.context` | The issue fields that go into the agent's first message. |
+| `agent.skills.global` | Absolute folders that hold skills, for your user. `~/` works. |
+| `agent.skills.local` | Folders that hold skills, relative to the folder you pick in the dialog. |
+| `agent.skills.default` | Names of skills that start selected. For a name found in both groups, the folder's skill is selected. |
+
+A skill is a subfolder that holds a `SKILL.md`. The skill settings are in the
+config file only; the settings panel keeps what is there.
 
 The fields are `key`, `summary`, `status`, `assignee`, `reporter`, `priority`,
 `issuetype`, `labels`, `created`, `updated`, `description`, `comment`, and

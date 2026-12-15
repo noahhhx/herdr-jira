@@ -8,6 +8,7 @@ and the card then shows the agent's state as a badge.
 ## Sub-features
 
 - `send-dialog` opens the dialog with agents, folder, context fields, and instructions.
+- `send-skills` lists the skills of the global folders and of the chosen folder, and starts the chosen ones in the first message.
 - `send-start` starts the agent in a new tab from the dialog.
 - `send-now` starts the agent at once with the configured defaults.
 - `send-badge` shows `started`, `working`, `blocked`, `done`, or `idle` on the card and in the overlay header; clicking it focuses the agent, and the card menu gains `Show agent`.
@@ -30,6 +31,14 @@ Preconditions:
   `Login page crashes on empty password` shows `INSTALLED AGENTS` chips,
   a `FOLDER` input with `Browse…`, `CONTEXT` chips, `EXTRA INSTRUCTIONS`,
   and `Cancel` / `Start agent`.
+- **Skills.** The person's folders may hold no skills, so give the mod some:
+  make `/tmp/hj-skills/global/NAME/SKILL.md` and a repo folder with
+  `.agents/skills/NAME/SKILL.md` (same name in both), then run
+  `HERDR_JIRA_DEV_CONFIG='{"agent":{"folder":"/tmp/repo","skills":{"global":["/tmp/hj-skills/global"],"default":["NAME"]}}}' scripts/dev-drive send-skills jira.send:DEMO-1`.
+  A `SKILLS` row shows `Global` and `This folder` chips; the shared name
+  carries `(global)` / `(folder)`, and the folder one starts selected. The
+  remembered last folder overrides `agent.folder`, so put the skills in it
+  if it is set. Proof: `dist/verify/send-skills-small.png`.
 - **Failure.** Run `scripts/dev-drive send-fail jira.send:NOPE-1:now`. No
   tab named after the issue appears (`herdr-app ls`), and Herdr shows a
   `Couldn't send` notification.

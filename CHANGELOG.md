@@ -5,6 +5,12 @@ early previews; 0.1.0 will be the first polished one.
 
 ## Unreleased
 
+- Pick skills in **Send to agent** (#4): the dialog lists the skills under
+  `agent.skills.global` and, in the chosen folder, `agent.skills.local`, and
+  adds the chosen ones (name and `SKILL.md` path) to the agent's first message.
+  Your choice is remembered per folder, and `agent.skills.default` names the
+  skills that start selected.
+
 ## [0.0.2] - 2026-12-15
 
 - Toggle several sprints on the board: sprint chips work like filter chips,
