@@ -47,27 +47,6 @@ yourself. Every key is optional, and these are the defaults:
 | `agent.skills.local` | Folders that hold skills, relative to the folder you pick in the dialog. |
 | `agent.skills.default` | Names of skills that start selected. For a name found in both groups, the folder's skill is selected. |
 
-## Colors
-
-Each column header gets a dot and a tinted title, and each card a stripe on its
-left edge, in the color of its status. The issue overlay's status pill uses the
-same color. A column takes the color of its first status.
-
-A color is the name of a Herdr theme color (`accent`, `working`, `blocked`,
-`done`, `ansi0` to `ansi15`, and so on), so it follows your theme, or a hex
-value such as `"#ff8800"`. `"none"` turns the color off: the header is plain and
-the card has no stripe. The default for `done` is `ansi2` because Herdr's `done`
-is blue in some themes, which makes To Do and Done look alike.
-
-```json
-"colors": {
-  "categories": { "new": "none" },
-  "statuses": { "In Review": "ansi5", "Blocked": "#ff4444" }
-}
-```
-
-The colors are in the config file only; the settings panel keeps what is there.
-
 A skill is a subfolder that holds a `SKILL.md`. The skill settings are in the
 config file only; the settings panel keeps what is there.
 
@@ -94,3 +73,26 @@ backslash escapes the next character. The agent must accept its first message
 as the last argument. pi, claude, codex, and gemini do.
 
 If the config is invalid, the mod shows the problem in place of the board.
+
+## Colors
+
+Each column header gets a dot and a tinted title, and each card a stripe on its
+left edge, in the color of its status. The issue overlay's status pill uses the
+same color. A column takes the color of its first status, so a card dragged to another column
+takes that status's color at once.
+
+A color is the name of a Herdr theme color (`accent`, `working`, `blocked`,
+`done`, `ansi0` to `ansi15`, and so on), so it follows your theme, or a hex
+value, `"#rrggbb"` or `"#rrggbbaa"` (with opacity), such as `"#ff8800"`. `"none"` turns the color off: the header is plain and
+the card has no stripe. The default for `done` is `ansi2` because Herdr's `done`
+is blue in some themes, which makes To Do and Done look alike.
+
+```json
+"colors": {
+  "categories": { "new": "none" },
+  "statuses": { "In Review": "ansi5", "Blocked": "#ff4444" }
+}
+```
+
+Status names that differ only by case, such as `In Review` and `in review`, are
+an error. The colors are in the config file only; the settings panel keeps what is there.
