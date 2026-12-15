@@ -24,6 +24,10 @@ export interface Card {
   statusId: string;
   fields: Record<string, unknown>;
 }
+export interface Assignee {
+  accountId: string;
+  displayName: string;
+}
 export interface Transition {
   id: string;
   name: string;
@@ -162,6 +166,17 @@ export class JiraClient {
   // Jira answers 204 with no body.
   async editIssue(key: string, edit: IssueEdit): Promise<void> {
     await this.request("PUT", `/rest/api/3/issue/${encodeURIComponent(key)}`, {}, edit);
+  }
+
+  // People who can be assigned `key`; `query` filters by name or email.
+  async assignableUsers(key: string, query: string): Promise<Assignee[]> {
+    const r = await this.request("GET", "/rest/api/3/user/assignable/search", { issueKey: key, query, maxResults: "50" });
+    return (Array.isArray(r) ? r : []).map((u: Json) => ({ accountId: String(u.accountId), displayName: String(u.displayName ?? u.accountId) }));
+  }
+
+  // The assignee endpoint needs only the Assign Issues permission; null unassigns. Jira answers 204.
+  async assign(key: string, accountId: string | null): Promise<void> {
+    await this.request("PUT", `/rest/api/3/issue/${encodeURIComponent(key)}/assignee`, {}, { accountId });
   }
 
   // Auth mode actually in use, for diagnostics.

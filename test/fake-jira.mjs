@@ -50,7 +50,7 @@ export async function startFakeJira({ port = 0 } = {}) {
     const { accountId, accountType, active, displayName, emailAddress, timeZone } = ref === 'me' ? model.user : model.people[ref];
     return { self: `${base}${API}/user?accountId=${accountId}`, accountId, accountType, active, displayName, emailAddress, timeZone };
   };
-  const person = (ref) => (ref === 'me' ? userDetails() : null);
+  const person = (ref) => (ref ? userDetails(ref) : null);
 
   const fieldsOf = (i) => ({
     summary: i.summary,
@@ -373,6 +373,38 @@ export async function startFakeJira({ port = 0 } = {}) {
           if (op.set) i.labels = [...new Set(op.set)];
           else if (op.add !== undefined) i.labels = [...new Set([...i.labels, op.add])];
           else if (op.remove !== undefined) i.labels = i.labels.filter((l) => l !== op.remove);
+        }
+        i.updated = now();
+        return { status: 204 };
+      },
+    },
+    {
+      method: 'GET',
+      template: `${API}/user/assignable/search`,
+      anonymous: () => ({ status: 401, body: LOGIN_REQUIRED }),
+      handle: ({ q }) => {
+        findIssue(q.get('issueKey') ?? '');
+        const max = intParam(q, 'maxResults', 50, 1);
+        const needle = (q.get('query') ?? '').toLowerCase();
+        const users = ['me', ...Object.keys(model.people)].map((ref) => userDetails(ref))
+          .filter((u) => !needle || [u.displayName, u.emailAddress].some((x) => x.toLowerCase().includes(needle)));
+        return { status: 200, body: users.slice(0, max) };
+      },
+    },
+    {
+      method: 'PUT',
+      template: `${API}/issue/{issueIdOrKey}/assignee`,
+      anonymous: () => { throw notFound(); },
+      handle: ({ params, json }) => {
+        const i = findIssue(params.issueIdOrKey);
+        const v = validateRequest('PUT', `${API}/issue/{issueIdOrKey}/assignee`, json);
+        if (v.length) throw bad(`Invalid request body: ${v.join('; ')}`);
+        const id = json.accountId;
+        if (id === null) i.assignee = null;
+        else {
+          const ref = id === model.user.accountId ? 'me' : Object.keys(model.people).find((k) => model.people[k].accountId === id);
+          if (!ref) throw bad(`User '${id}' cannot be assigned issues.`);
+          i.assignee = ref;
         }
         i.updated = now();
         return { status: 204 };

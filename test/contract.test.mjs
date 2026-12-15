@@ -16,6 +16,8 @@ const T = {
   issue: `${A}/issue/{issueIdOrKey}`,
   transitions: `${A}/issue/{issueIdOrKey}/transitions`,
   comment: `${A}/issue/{issueIdOrKey}/comment`,
+  assignable: `${A}/user/assignable/search`,
+  assignee: `${A}/issue/{issueIdOrKey}/assignee`,
   boards: `${G}/board`,
   boardConfig: `${G}/board/{boardId}/configuration`,
   boardSprints: `${G}/board/{boardId}/sprint`,
@@ -328,6 +330,30 @@ describe('jira contract', { skip: Boolean(target.skip) }, () => {
       const { body: after } = await call('GET', T.issue, { path, query: { fields: 'description,updated' }, expect: 200 });
       assert.deepEqual(after.fields.description, req.fields.description);
       assert.ok(after.fields.updated > before.fields.updated);
+    });
+
+    it('assignable search lists users and filters by query', async () => {
+      const { body: all } = await call('GET', T.assignable, { query: { issueKey: 'DEMO-3', maxResults: '50' }, expect: 200 });
+      assert.ok(all.length >= 1);
+      assert.ok(all.every((u) => u.accountId && u.displayName));
+      if (LIVE) return;
+      const { body: some } = await call('GET', T.assignable, { query: { issueKey: 'DEMO-3', query: 'maya' }, expect: 200 });
+      assert.deepEqual(some.map((u) => u.displayName), ['Maya Lindqvist']);
+    });
+
+    it('PUT assignee assigns, reads back, and unassigns', { skip: fakeOnly }, async () => {
+      const path = `${issuePath('DEMO-3')}/assignee`;
+      const assignee = async () => (await call('GET', T.issue, { path: issuePath('DEMO-3'), query: { fields: 'assignee' }, expect: 200 })).body.fields.assignee;
+      const { body: users } = await call('GET', T.assignable, { query: { issueKey: 'DEMO-3' }, expect: 200 });
+      const maya = users.find((u) => u.displayName === 'Maya Lindqvist');
+      const req = { accountId: maya.accountId };
+      assert.deepEqual(validateRequest('PUT', T.assignee, req), []);
+      await call('PUT', T.assignee, { path, body: req, expect: 204 });
+      assert.equal((await assignee()).accountId, maya.accountId);
+      assert.deepEqual(validateRequest('PUT', T.assignee, { accountId: null }), []);
+      await call('PUT', T.assignee, { path, body: { accountId: null }, expect: 204 });
+      assert.equal(await assignee(), null);
+      await call('PUT', T.assignee, { path, body: { accountId: 'nobody' }, expect: 400 });
     });
 
     it('PUT issue adds and removes a label', async () => {

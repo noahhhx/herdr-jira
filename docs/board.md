@@ -14,6 +14,10 @@ Click a card to open the issue in an overlay with its description and comments.
 
 ![The issue overlay with its description and comments](img/issue.png)
 
+In the overlay you can add or remove labels, edit the description, and add a
+comment. Click the assignee to search the people Jira lets you assign, pick
+one, or pick **Unassigned**. Esc closes the picker first.
+
 Press Esc, click `✕`, or click outside the overlay to close it. **Open in Jira**
 takes you to the issue in your browser. Right-click a card for the same actions
 and the agent ones.

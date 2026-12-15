@@ -12,7 +12,7 @@ import { DEFAULT_CONFIG, expand, loadConfig, loadCredentials, locateConfig, pars
 import type { AgentConfig, Config } from "./config";
 import { KNOWN_FIELDS, commentsOf, descriptionOf, filterValues, jiraFields, label, renderField, textToAdf } from "./fields";
 import { JiraClient } from "./jira";
-import type { Board, Card, Column, Sprint } from "./jira";
+import type { Assignee, Board, Card, Column, Sprint } from "./jira";
 import { theme } from "./theme";
 
 interface Ready {
@@ -59,8 +59,17 @@ interface Detail {
   gen: number; // bumped by every open; a result for an older one is dropped
   view: DetailView;
   editing: "description" | null; // which editor is open
+  picker: Picker | null; // the assignee picker, when open
   pending: Mutation["kind"] | null; // the write in flight; controls are disabled meanwhile
   error: string | null; // why the last write (or a label check) failed, shown in the overlay
+}
+
+// The assignee picker: `users` is null while the list loads. `gen` drops the answer of an older search.
+interface Picker {
+  gen: number;
+  query: string; // what Jira was asked; it also matches emails, so its answer isn't filtered again by name
+  users: Assignee[] | null;
+  error: string | null;
 }
 
 // Every write the overlay can make; `mutate` maps each to its Jira call.
@@ -68,7 +77,8 @@ type Mutation =
   | { kind: "comment"; text: string }
   | { kind: "description"; text: string }
   | { kind: "addLabel"; label: string }
-  | { kind: "removeLabel"; label: string };
+  | { kind: "removeLabel"; label: string }
+  | { kind: "assign"; accountId: string | null };
 
 // The "Send to agent" dialog: the issue fetched with every field a context chip can carry, and the choices made so far.
 interface Send {
@@ -158,6 +168,8 @@ export default class Jira extends View {
   private commentInput!: TextareaState; // the overlay's retained text state: created in init, never in render
   private descriptionInput!: TextareaState;
   private labelInput!: InputState;
+  private assigneeInput!: InputState; // the assignee picker's search box
+  private pickerGen = 0;
   private commandInput!: InputState; // the settings panel's agent fields: retained, created in init
   private promptInput!: TextareaState;
   private agentFolderInput!: InputState;
@@ -185,6 +197,9 @@ export default class Jira extends View {
     this.descriptionInput = TextareaState.new({ placeholder: "Describe the issue…", rows: 8 });
     this.labelInput = InputState.new({ placeholder: "add label" });
     this.labelInput.on("submit", (_, cx) => this.addLabel(cx));
+    this.assigneeInput = InputState.new({ placeholder: "Search people (Enter asks Jira)" });
+    this.assigneeInput.on("change", (_, cx) => cx.notify()); // the list filters as you type
+    this.assigneeInput.on("submit", (_, cx) => this.searchAssignees(cx));
     this.credsInput = InputState.new({ placeholder: DEFAULT_CONFIG.credentials });
     const fieldInput = () => InputState.new({ placeholder: "customfield_10016" });
     this.fieldInput = { card: fieldInput(), detail: fieldInput(), filters: fieldInput(), context: fieldInput() };
@@ -361,8 +376,8 @@ export default class Jira extends View {
     const config = this.config;
     if (!client || !config || !this.ready()) return;
     const gen = ++this.detailGen;
-    this.overlay = { kind: "detail", key, gen, view: { kind: "loading" }, editing: null, pending: null, error: null };
-    for (const input of [this.commentInput, this.descriptionInput, this.labelInput]) input.set_value("");
+    this.overlay = { kind: "detail", key, gen, view: { kind: "loading" }, editing: null, picker: null, pending: null, error: null };
+    for (const input of [this.commentInput, this.descriptionInput, this.labelInput, this.assigneeInput]) input.set_value("");
     this.detailFocus.focus();
     cx.notify();
     cx.spawn(async (cx) => {
@@ -535,6 +550,7 @@ export default class Jira extends View {
       case "description": return client.editIssue(key, { fields: { description: textToAdf(m.text) } });
       case "addLabel": return client.editIssue(key, { update: { labels: [{ add: m.label }] } });
       case "removeLabel": return client.editIssue(key, { update: { labels: [{ remove: m.label }] } });
+      case "assign": return client.assign(key, m.accountId);
     }
   }
 
@@ -560,7 +576,7 @@ export default class Jira extends View {
         if (this.detail?.gen !== gen) return;
         if (m.kind === "comment") this.commentInput.set_value("");
         if (m.kind === "addLabel") this.labelInput.set_value("");
-        this.patchDetail(cx, gen, { view: { kind: "ready", card }, pending: null, editing: m.kind === "description" ? null : this.detail.editing });
+        this.patchDetail(cx, gen, { view: { kind: "ready", card }, pending: null, editing: m.kind === "description" ? null : this.detail.editing, picker: m.kind === "assign" ? null : this.detail.picker });
       } catch (e) {
         this.patchDetail(cx, gen, { pending: null, error: messageOf(e) });
       }
@@ -592,8 +608,66 @@ export default class Jira extends View {
   }
 
   private cancelEdit(cx: Context) {
-    if (this.detail) this.patchDetail(cx, this.detail.gen, { editing: null, error: null });
+    if (this.detail) this.patchDetail(cx, this.detail.gen, { editing: null, picker: null, error: null });
     this.detailFocus.focus();
+  }
+
+  // Open the assignee picker (or close it), listing who can take the issue.
+  private toggleAssignees(cx: Context) {
+    const d = this.detail;
+    if (!d || d.pending) return;
+    if (d.picker) return this.cancelEdit(cx);
+    this.assigneeInput.set_value("");
+    this.patchDetail(cx, d.gen, { picker: { gen: 0, query: "", users: null, error: null }, error: null });
+    this.assigneeInput.focus();
+    this.searchAssignees(cx);
+  }
+
+  private searchAssignees(cx: Context) {
+    const d = this.detail;
+    const client = this.client;
+    if (!d?.picker || !client) return;
+    const gen = ++this.pickerGen;
+    const { gen: dgen, key } = d;
+    const query = this.assigneeInput.value().trim();
+    this.patchDetail(cx, dgen, { picker: { gen, query, users: null, error: null } });
+    cx.spawn(async (cx) => {
+      let picker: Picker;
+      try {
+        picker = { gen, query, users: await client.assignableUsers(key, query), error: null };
+      } catch (e) {
+        picker = { gen, query, users: [], error: messageOf(e) };
+      }
+      if (this.detail?.picker && this.pickerGen === gen) this.patchDetail(cx, dgen, { picker });
+    });
+  }
+
+  // The assignee picker: a search box, "Unassigned", then the people Jira lets you assign.
+  private assigneePicker(card: Card, d: Detail, p: Picker): Element {
+    const t = theme();
+    const busy = d.pending !== null;
+    const current = (card.fields.assignee as { accountId?: string } | null | undefined)?.accountId ?? null;
+    const typed = this.assigneeInput.value().trim();
+    const needle = typed === p.query ? "" : typed.toLowerCase();
+    const users = (p.users ?? []).filter((u) => !needle || u.displayName.toLowerCase().includes(needle));
+    const row = (id: string, who: string | null, name: string) => {
+      const active = (who ?? null) === current;
+      return h_flex().id(id).gap(8).items_center().px(8).py(4).rounded(4).flex_none()
+        .when(active, (e) => e.bg(t.raised))
+        .when(busy, (e) => e.opacity(0.5))
+        .when(!busy, (e) => e.cursor_pointer().hover((h) => h.bg(t.hover)).on_click((_, cx) => who === current ? this.cancelEdit(cx) : this.mutate(cx, { kind: "assign", accountId: who })))
+        .child(who ? avatar(name, 22) : div().size(22).flex_none().rounded_full().border_1().border_dashed().border_color(t.dim))
+        .child(div().flex_1().min_w_0().truncate().text_color(who ? t.foreground : t.muted).child(name))
+        .when(active, (e) => e.child(div().text_color(t.muted).child("✓")));
+    };
+    return v_flex().gap(6).mt(6).p(6).rounded(6).bg(t.surface).border_1().border_color(t.border)
+      .child(Input.new(this.assigneeInput).w_full().px(8).py(3).rounded(4).bg(t.input).border_1().border_color(t.border).text_size(12).text_color(t.foreground))
+      .child(v_flex().id("assignee-list").max_h(180).overflow_y_scroll().gap(2)
+        .child(row("assignee-none", null, "Unassigned"))
+        .children(users.map((u) => row(`assignee-${u.accountId}`, u.accountId, u.displayName)))
+        .when(p.users === null, (e) => e.child(div().px(8).py(4).text_color(t.muted).child("Loading people…")))
+        .when(p.users !== null && !users.length && !p.error, (e) => e.child(div().px(8).py(4).text_color(t.dim).child("No one matches")))
+        .when(!!p.error, (e) => e.child(div().px(8).py(4).text_color(t.blocked).child(p.error!))));
   }
 
   // One property's value: people get an avatar, priority a colored dot, labels chips.
@@ -685,6 +759,17 @@ export default class Jira extends View {
         .child(h_flex().justify_end().child(this.actionButton("comment-add", "Comment", true, busy, (cx) => this.mutate(cx, { kind: "comment", text: this.commentInput.value() })))));
   }
 
+  // The assignee value is a button that opens the picker below it.
+  private assigneeEditor(card: Card, d: Detail, text: string): Element {
+    const t = theme();
+    const busy = d.pending !== null;
+    const value = div().id("assignee-edit").px(6).py(2).ml(-6).rounded(4).self_start()
+      .when(busy, (e) => e.opacity(0.5))
+      .when(!busy, (e) => e.cursor_pointer().hover((h) => h.bg(t.hover)).on_click((_, cx) => this.toggleAssignees(cx)))
+      .child(this.detailValue("assignee", text));
+    return v_flex().child(value).when(!!d.picker, (e) => e.child(this.assigneePicker(card, d, d.picker!)));
+  }
+
   // The scrolling middle: a two-column property grid, then the description and comments, with a rule between sections.
   private detailBody(card: Card, d: Detail): Element {
     const t = theme();
@@ -694,7 +779,7 @@ export default class Jira extends View {
     const sections = [
       ...(props.length ? [h_flex().flex_wrap().gap_y(18).children(props.map((r) =>
         v_flex().w(r.id === "labels" ? "100%" : "50%").pr(16).gap(6).child(caption(label(r.id)))
-          .child(r.id === "labels" ? this.labelsEditor(card, d) : this.detailValue(r.id, r.text))))] : []),
+          .child(r.id === "labels" ? this.labelsEditor(card, d) : r.id === "assignee" ? this.assigneeEditor(card, d, r.text) : this.detailValue(r.id, r.text))))] : []),
       ...fields.filter((r) => LONG_FIELDS.has(r.id)).map((r) => r.id === "comment"
         ? this.commentThread(card, d)
         : r.id === "description"
@@ -741,10 +826,10 @@ export default class Jira extends View {
     const failure = d.error ? div().px(12).py(8).rounded(6).border_1().border_color(t.blocked).bg(tint(t.blocked, 0.08)).text_color(t.blocked).child(d.error) : null;
     const footer = h_flex().flex_none().gap(16).items_center().px(24).py(10).border_t_1().border_color(t.border).bg(t.surface).text_size(12).text_color(t.dim)
       .child(div().flex_1().min_w_0().truncate().child(stamps.join("  ·  ")))
-      .child(d.pending ? div().flex_none().text_color(t.working).child("Saving…") : div().flex_none().child(d.editing ? "Esc to cancel" : "Esc to close"));
+      .child(d.pending ? div().flex_none().text_color(t.working).child("Saving…") : div().flex_none().child(d.editing || d.picker ? "Esc to cancel" : "Esc to close"));
     const panel = v_flex().id("detail").track_focus(this.detailFocus).w("85%").max_w(720).max_h("85%").rounded(12).overflow_hidden()
       .bg(t.popover).border_1().border_color(t.border).shadow_lg().text_size(13)
-      .on_key_down((e, cx) => { if (e.key === "escape") (d.editing ? this.cancelEdit(cx) : this.closeDetail(cx)); })
+      .on_key_down((e, cx) => { if (e.key === "escape") (d.editing || d.picker ? this.cancelEdit(cx) : this.closeDetail(cx)); })
       .on_mouse_down("left", (_, cx) => cx.stop_propagation())
       .on_mouse_up("left", (_, cx) => cx.stop_propagation())
       .child(header)

@@ -9,6 +9,12 @@ const platform = load('./jira-openapi.json');
 const agile = load('./jira-agile-openapi.json');
 // Observed on a live site: board configuration's location carries key, id, self and name, which the spec forbids.
 delete agile.paths['/rest/agile/1.0/board/{boardId}/configuration'].get.responses[200].content['application/json'].schema.properties.location.additionalProperties;
+// The assign endpoint's text says a null accountId unassigns, but its request schema is the User schema, which wants a string. Allow null in a copy.
+platform.paths['/rest/api/3/issue/{issueIdOrKey}/assignee'].put.requestBody.content['application/json'].schema = {
+  type: 'object',
+  additionalProperties: false,
+  properties: { accountId: { type: ['string', 'null'] } },
+};
 const spec = {
   ...platform,
   paths: { ...platform.paths, ...agile.paths },
