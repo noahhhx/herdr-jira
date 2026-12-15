@@ -1288,7 +1288,7 @@ export default class Jira extends View {
 
   private cardList(index: number, cards: Element[]): Element {
     const t = theme();
-    const sc0 = this.scroll.get(index) ?? { offset: 0, viewport: 0, content: 0 }; const sc = { ...sc0, offset: 120 };
+    const sc = this.scroll.get(index) ?? { offset: 0, viewport: 0, content: 0 };
     const offset = this.clampScroll(sc);
     const max = sc.content - sc.viewport;
     const thumb = Math.min(sc.viewport, Math.max(24, sc.viewport * sc.viewport / Math.max(1, sc.content)));
@@ -1306,7 +1306,7 @@ export default class Jira extends View {
         .child(v_flex().relative().top(-offset).gap(6)
           .on_size_change((size, cx) => this.measure(index, "content", size.height, cx))
           .children(cards)))
-      .when(max > 0 && (true || this.scrollGrab?.column === index), (e) => e.child(
+      .when(max > 0 && (this.barShown.has(index) || this.scrollGrab?.column === index), (e) => e.child(
         div().id(`col-${index}-thumb`).absolute().right(0).top(max > 0 ? offset / max * (sc.viewport - thumb) : 0).w(6).h(thumb).rounded(3)
           .bg(this.scrollGrab?.via === "thumb" ? t.dim : t.border)
           .on_mouse_down("left", grab("thumb"))));
