@@ -10,7 +10,7 @@ import { buildTask, joinCommand, launchArgs, newId, spaceFor, splitCommand, trac
 import type { TrackedAgent } from "./agent";
 import { DEFAULT_CONFIG, expand, loadConfig, loadCredentials, locateConfig, parseConfig, saveConfig } from "./config";
 import { pickColorSpec, type AgentConfig, type ColorsConfig, type Config } from "./config";
-import { KNOWN_FIELDS, commentsOf, descriptionOf, filterValues, jiraFields, label, mayHaveDev, renderField, textToAdf } from "./fields";
+import { KNOWN_FIELDS, commentsOf, descriptionOf, filterValues, jiraFields, label as fieldLabel, mayHaveDev, renderField, textToAdf } from "./fields";
 import { JiraClient } from "./jira";
 import type { Assignee, Board, Card, Column, DevDetail, DevSummary, PrState, Sprint, StatusInfo } from "./jira";
 import { findSkills, defaultSelection } from "./skills";
@@ -43,6 +43,7 @@ interface Draft {
   colors: ColorsConfig; // config file only: carried from what was read, so Save keeps it
   skills: AgentConfig["skills"]; // likewise
   detailWidth: number; // likewise
+  names: Record<string, string>; // likewise; field labels below use it
   available: Board[]; // every board of the project, fetched on open, so boards outside the config can be picked
   boardsError: string | null; // why `available` couldn't be fetched
   error: string | null;
@@ -437,7 +438,7 @@ export default class Jira extends View {
       this.agentFolderInput.set_value(config.agent.folder);
       this.refreshAgents(cx);
       for (const [list] of LISTS) this.fieldInput[list].set_value("");
-      this.settings = { boards: config.boards, card: config.card, detail: config.detail, filters: config.filters, context: config.agent.context, colors: config.colors, skills: config.agent.skills, detailWidth: config.detailWidth, available: [], boardsError: null, error, saving: false };
+      this.settings = { boards: config.boards, card: config.card, detail: config.detail, filters: config.filters, context: config.agent.context, colors: config.colors, skills: config.agent.skills, detailWidth: config.detailWidth, names: config.names, available: [], boardsError: null, error, saving: false };
       cx.notify();
       try {
         const creds = await loadCredentials(config);
@@ -457,7 +458,7 @@ export default class Jira extends View {
     this.draft(cx, { saving: true, error: null });
     cx.spawn(async (cx) => {
       try {
-        await saveConfig(snapshot, { credentials: this.credsInput.value().trim(), boards: d.boards, card: d.card, detail: d.detail, filters: d.filters, detailWidth: d.detailWidth, colors: d.colors, agent: this.agentDraft(d) });
+        await saveConfig(snapshot, { credentials: this.credsInput.value().trim(), boards: d.boards, card: d.card, detail: d.detail, filters: d.filters, detailWidth: d.detailWidth, names: d.names, colors: d.colors, agent: this.agentDraft(d) });
         if (g === this.settingsGen) this.closeSettings(cx);
         this.reload(cx);
       } catch (e) {
@@ -548,6 +549,9 @@ export default class Jira extends View {
   private defaultFolder(): string {
     return localStorage.getItem(this.lastFolder()) || expand(this.config!.agent.folder);
   }
+
+  // A field's display name, with the config's `names` applied.
+  private label = (id: string): string => fieldLabel(id, this.config?.names ?? {});
 
   // The fields a task may carry: every known one (so each chip has its value), plus what the config names.
   private agentFields = (): string[] => jiraFields([...KNOWN_FIELDS, ...this.config!.agent.context]);
@@ -713,7 +717,7 @@ export default class Jira extends View {
     this.shell ??= (await exec("sh", ["-c", 'printf %s "$SHELL"'])).stdout.trim() || "/bin/sh";
     const key = o.card.key;
     const tabId = newId("tb");
-    const task = buildTask(o.card, this.site, o.context, this.config!.agent.prompt, o.extra, o.skills);
+    const task = buildTask(o.card, this.site, o.context, this.config!.agent.prompt, o.extra, o.skills, this.config!.names);
     const spaceId = spaceFor(spaces(), panes(), folder) ?? newId("sp");
     const r = await hc(launchArgs({ folder, spaceId, tabId, key, site: this.site, shell: this.shell, command: o.command, task }));
     if (r.code !== 0) throw new Error(r.stderr.trim() || `hc run exited with ${r.code}`);
@@ -917,7 +921,7 @@ export default class Jira extends View {
       .when(!busy, (e) => e.cursor_pointer().hover((h) => h.bg(t.hover).text_color(t.foreground)).on_click((_, cx) => this.editDescription(cx, card)))
       .child("Edit");
     return v_flex().gap(10)
-      .child(h_flex().gap(8).items_center().child(caption(label("description"))).when(!editing, (e) => e.child(edit)))
+      .child(h_flex().gap(8).items_center().child(caption(this.label("description"))).when(!editing, (e) => e.child(edit)))
       .child(editing
         ? v_flex().gap(8).child(this.textArea(this.descriptionInput, busy))
           .child(h_flex().gap(8).justify_end()
@@ -971,7 +975,7 @@ export default class Jira extends View {
           h_flex().gap(8).items_center().child(div().text_color(t.dim).child("⑂")).child(div().min_w_0().flex_1().truncate().text_color(t.foreground).child(b.name)),
           ...(b.repo ? [div().text_size(12).text_color(t.muted).child(b.repo)] : []),
         ])));
-    return v_flex().gap(10).child(caption(label("development"))).child(body);
+    return v_flex().gap(10).child(caption(this.label("development"))).child(body);
   }
 
   // The assignee value is a button that opens the picker below it.
@@ -993,7 +997,7 @@ export default class Jira extends View {
     const props = fields.filter((r) => !LONG_FIELDS.has(r.id));
     const sections = [
       ...(props.length ? [h_flex().flex_wrap().gap_y(18).children(props.map((r) =>
-        v_flex().w(r.id === "labels" ? "100%" : "50%").pr(16).gap(6).child(caption(label(r.id)))
+        v_flex().w(r.id === "labels" ? "100%" : "50%").pr(16).gap(6).child(caption(this.label(r.id)))
           .child(r.id === "labels" ? this.labelsEditor(card, d) : r.id === "assignee" ? this.assigneeEditor(card, d, r.text) : this.detailValue(r.id, r.text))))] : []),
       ...fields.filter((r) => LONG_FIELDS.has(r.id)).map((r) => r.id === "comment"
         ? this.commentThread(card, d)
@@ -1001,7 +1005,7 @@ export default class Jira extends View {
           ? this.devSection(d.dev!)
           : r.id === "description"
           ? this.descriptionSection(card, d, r.text)
-          : v_flex().gap(10).child(caption(label(r.id))).child(paragraphs(r.id, r.text))),
+          : v_flex().gap(10).child(caption(this.label(r.id))).child(paragraphs(r.id, r.text))),
     ];
     return v_flex().gap(20).children(sections.map((s, i) => (i ? s.pt(20).border_t_1().border_color(t.border) : s)));
   }
@@ -1017,7 +1021,7 @@ export default class Jira extends View {
     const type = field("issuetype");
     const status = field("status");
     const tone = (card && resolveColor(this.config!.colors, statusOf(this.ready()?.statuses ?? new Map(), card))) || t.muted;
-    const stamps = [...FOOTER_FIELDS].map((id) => [label(id), field(id)]).filter(([, s]) => s).map(([l, s]) => `${l} ${s}`);
+    const stamps = [...FOOTER_FIELDS].map((id) => [this.label(id), field(id)]).filter(([, s]) => s).map(([l, s]) => `${l} ${s}`);
     const open = h_flex().id("detail-open").gap(6).items_center().px(10).py(5).rounded(6).flex_none().cursor_pointer()
       .border_1().border_color(t.border).text_size(12).font_medium().text_color(t.foreground).hover((h) => h.bg(t.hover))
       .on_click((_, cx) => cx.open_url(`${this.site}/browse/${d.key}`)).child("Open in Jira").child(div().text_color(t.muted).child("↗"));
@@ -1136,7 +1140,7 @@ export default class Jira extends View {
         ...(recent.length ? [h_flex().gap(6).items_center().flex_wrap().children(recent.map((f, i) =>
           chip(`send-recent-${i}`, f, f === folder, (cx) => { this.folderInput.set_value(f); cx.notify(); })))] : [])))
       .child(row("Context", h_flex().gap(6).items_center().flex_wrap().children(contextIds.map((id) =>
-        chip(`send-context-${id}`, label(id), d.context.has(id), (cx) => this.patchSend(cx, d.gen, { context: toggle(id) }))))))
+        chip(`send-context-${id}`, this.label(id), d.context.has(id), (cx) => this.patchSend(cx, d.gen, { context: toggle(id) }))))))
       .child(this.skillsRow(d))
       .child(row("Extra instructions", this.textArea(this.extraInput, d.pending)))
       .when(v.kind === "error", (e) => e.child(div().px(12).py(8).rounded(6).border_1().border_color(t.blocked).bg(tint(t.blocked, 0.08)).text_color(t.blocked)
@@ -1223,8 +1227,8 @@ export default class Jira extends View {
         .when(i < ids.length - 1, (e) => e.border_b_1().border_color(t.border))
         .child(div().w(20).flex_none().text_size(11).text_color(t.dim).child(String(i + 1)))
         .child(h_flex().flex_1().min_w_0().gap(8).items_center()
-          .child(div().text_color(t.foreground).child(label(id)))
-          .when(label(id).toLowerCase() !== id.toLowerCase(), (e) => e.child(div().text_size(11).text_color(t.dim).child(id))))
+          .child(div().text_color(t.foreground).child(fieldLabel(id, d.names)))
+          .when(fieldLabel(id, d.names).toLowerCase() !== id.toLowerCase(), (e) => e.child(div().text_size(11).text_color(t.dim).child(id))))
         .child(h_flex().gap(2).flex_none()
           .child(icon(`up-${list}-${i}`, "↑", i > 0, false, (cx) => this.draft(cx, { [list]: move(i, -1) })))
           .child(icon(`down-${list}-${i}`, "↓", i < ids.length - 1, false, (cx) => this.draft(cx, { [list]: move(i, 1) })))
@@ -1233,7 +1237,7 @@ export default class Jira extends View {
     const pill = (f: string) =>
       div().id(`add-${list}-${f}`).px(8).py(3).rounded(12).flex_none().border_1().border_dashed().border_color(t.border)
         .text_size(12).text_color(t.muted).cursor_pointer().hover((h) => h.bg(t.hover).text_color(t.foreground))
-        .on_click((_, cx) => this.draft(cx, { [list]: [...ids, f] })).child(`+ ${label(f)}`);
+        .on_click((_, cx) => this.draft(cx, { [list]: [...ids, f] })).child(`+ ${fieldLabel(f, d.names)}`);
     return this.section(title, desc,
       v_flex().w_full().border_1().border_color(t.border).rounded(8).overflow_hidden()
         .children(ids.length ? ids.map(row) : [div().px(10).py(6).text_color(t.muted).child("No fields.")]),
@@ -1455,7 +1459,7 @@ export default class Jira extends View {
       const values = [...new Set([...s.cards.flatMap((c) => filterValues(id, c)), ...picked])]
         .sort((a, b) => +last.has(a) - +last.has(b) || a.localeCompare(b));
       return h_flex().gap(6).items_center().flex_wrap()
-        .child(div().text_size(11).font_semibold().text_color(t.dim).child(label(id).toUpperCase()))
+        .child(div().text_size(11).font_semibold().text_color(t.dim).child(this.label(id).toUpperCase()))
         .children(values.map((v) => chip(`filter-${id}-${v}`,
           PERSON_FIELDS.has(id) && !last.has(v) ? h_flex().gap(6).items_center().child(avatar(v, 16)).child(v) : v,
           picked.has(v), (cx) => this.toggleFilter(cx, id, v))));

@@ -59,6 +59,11 @@ describe('buildTask', () => {
     assert.equal(task, 'Jira issue DEMO-7: Fix the login redirect\nLink: https://x.atlassian.net/browse/DEMO-7\nAssignee: Unassigned');
     assert.ok(!agent.buildTask({ ...card, fields: { summary: 'S' } }, SITE, ['description', 'comment'], '', '').includes('Description'));
   });
+  it('labels fields by their configured names', () => {
+    const c = { ...card, fields: { ...card.fields, customfield_10062: { value: 'Yes' } } };
+    const task = agent.buildTask(c, SITE, ['customfield_10062', 'status', 'priority'], '', '', [], { customfield_10062: 'Document Update', priority: 'Urgency' });
+    assert.equal(task, 'Jira issue DEMO-7: Fix the login redirect\nLink: https://x.atlassian.net/browse/DEMO-7\nDocument Update: Yes\nStatus: In Progress\nUrgency: High');
+  });
 });
 
 describe('trackAgents', () => {

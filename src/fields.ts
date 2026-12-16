@@ -135,8 +135,8 @@ export const KNOWN_FIELDS: string[] = Object.keys(FIELDS);
 
 const def = (id: string): FieldDef => (Object.hasOwn(FIELDS, id) ? FIELDS[id]! : generic(id, id));
 
-// Row label for the detail overlay; custom ids show as-is.
-export const label = (id: string): string => def(id).label;
+// A field's display name: the config's `names` entry, else the built-in label, else the id as-is.
+export const label = (id: string, names: Readonly<Record<string, string>>): string => (Object.hasOwn(names, id) ? names[id]! : def(id).label);
 
 // Jira fields to request for a card layout; status is always needed to place cards.
 export const jiraFields = (card: readonly string[]): string[] => [...new Set([...card.map((id) => def(id).jiraField), "status"])];
