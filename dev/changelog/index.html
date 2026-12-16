@@ -603,6 +603,9 @@
 early previews; 0.1.0 will be the first polished one.</p>
 <h2 id="unreleased">Unreleased</h2>
 <ul>
+<li>Show empty fields (#17): <code>detailShowEmpty</code> in the config lists field ids
+  whose rows in the issue overlay show "None" when unset, such as
+  <code>["customfield_10062"]</code>. It defaults to none, so nothing changes until you set it.</li>
 <li>Name custom fields (#7): <code>names</code> in the config maps a field id to a display
   name, such as <code>{"customfield_10062": "Document Update"}</code>. The issue overlay,
   filters, settings panel, and agent's first message show the name instead of
