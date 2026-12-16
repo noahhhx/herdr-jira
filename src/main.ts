@@ -43,6 +43,7 @@ interface Draft {
   colors: ColorsConfig; // config file only: carried from what was read, so Save keeps it
   skills: AgentConfig["skills"]; // likewise
   detailWidth: number; // likewise
+  detailShowEmpty: string[]; // likewise
   names: Record<string, string>; // likewise; field labels below use it
   available: Board[]; // every board of the project, fetched on open, so boards outside the config can be picked
   boardsError: string | null; // why `available` couldn't be fetched
@@ -438,7 +439,7 @@ export default class Jira extends View {
       this.agentFolderInput.set_value(config.agent.folder);
       this.refreshAgents(cx);
       for (const [list] of LISTS) this.fieldInput[list].set_value("");
-      this.settings = { boards: config.boards, card: config.card, detail: config.detail, filters: config.filters, context: config.agent.context, colors: config.colors, skills: config.agent.skills, detailWidth: config.detailWidth, names: config.names, available: [], boardsError: null, error, saving: false };
+      this.settings = { boards: config.boards, card: config.card, detail: config.detail, filters: config.filters, context: config.agent.context, colors: config.colors, skills: config.agent.skills, detailWidth: config.detailWidth, detailShowEmpty: config.detailShowEmpty, names: config.names, available: [], boardsError: null, error, saving: false };
       cx.notify();
       try {
         const creds = await loadCredentials(config);
@@ -458,7 +459,7 @@ export default class Jira extends View {
     this.draft(cx, { saving: true, error: null });
     cx.spawn(async (cx) => {
       try {
-        await saveConfig(snapshot, { credentials: this.credsInput.value().trim(), boards: d.boards, card: d.card, detail: d.detail, filters: d.filters, detailWidth: d.detailWidth, names: d.names, colors: d.colors, agent: this.agentDraft(d) });
+        await saveConfig(snapshot, { credentials: this.credsInput.value().trim(), boards: d.boards, card: d.card, detail: d.detail, filters: d.filters, detailWidth: d.detailWidth, detailShowEmpty: d.detailShowEmpty, names: d.names, colors: d.colors, agent: this.agentDraft(d) });
         if (g === this.settingsGen) this.closeSettings(cx);
         this.reload(cx);
       } catch (e) {
@@ -993,7 +994,7 @@ export default class Jira extends View {
   private detailBody(card: Card, d: Detail): Element {
     const t = theme();
     const fields = this.config!.detail.filter((id) => !HEADER_FIELDS.has(id) && !FOOTER_FIELDS.has(id))
-      .map((id) => ({ id, text: renderField(id, card) })).filter((r) => r.text || EDITABLE_FIELDS.has(r.id) || (r.id === "development" && d.dev));
+      .map((id) => ({ id, text: renderField(id, card) || (this.config!.detailShowEmpty.includes(id) ? "None" : "") })).filter((r) => r.text || EDITABLE_FIELDS.has(r.id) || (r.id === "development" && d.dev));
     const props = fields.filter((r) => !LONG_FIELDS.has(r.id));
     const sections = [
       ...(props.length ? [h_flex().flex_wrap().gap_y(18).children(props.map((r) =>

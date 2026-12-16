@@ -39,6 +39,7 @@ yourself. Every key is optional, and these are the defaults:
 | `boards` | The board ids to offer. Empty offers every board of the credentials' `project`. |
 | `card` | The fields on each card, in order. |
 | `detail` | The fields in the issue overlay, in order. The key and summary always head the overlay, and empty values are skipped. |
+| `detailShowEmpty` | Field ids whose rows in the issue overlay show even when empty, as "None". Others are skipped when empty. Defaults to none. Set it in the config file; the settings panel keeps it. |
 | `detailWidth` | The issue overlay's width, in percent of the pane, from 30 to 100. The overlay grows and shrinks with the pane. Set it in the config file; the settings panel keeps it. |
 | `filters` | The fields you can filter by, in order. May be empty. |
 | `names` | A display name per field id, such as `{"customfield_10062": "Document Update"}`. It labels the field in the issue overlay, on filters, in the settings panel, and in the agent's first message. Set it in the config file; the settings panel keeps it. |

@@ -5,6 +5,9 @@ early previews; 0.1.0 will be the first polished one.
 
 ## Unreleased
 
+- Show empty fields (#17): `detailShowEmpty` in the config lists field ids
+  whose rows in the issue overlay show "None" when unset, such as
+  `["customfield_10062"]`. It defaults to none, so nothing changes until you set it.
 - Name custom fields (#7): `names` in the config maps a field id to a display
   name, such as `{"customfield_10062": "Document Update"}`. The issue overlay,
   filters, settings panel, and agent's first message show the name instead of
