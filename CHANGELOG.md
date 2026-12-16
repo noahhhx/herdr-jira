@@ -11,6 +11,8 @@ early previews; 0.1.0 will be the first polished one.
   the id.
 - Fix: dragging across the issue description or a comment highlights the text
   again, and Ctrl+C copies it (#8).
+- Docs: the README's install section and the install guide show how to add a
+  **Jira** button with an icon to the right end of Herdr's tab bar.
 
 ## [0.0.3] - 2026-12-15
 
