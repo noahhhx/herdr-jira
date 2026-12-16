@@ -355,6 +355,7 @@ var DEFAULT_CONFIG = {
   boards: [],
   card: ["key", "summary", "assignee", "priority"],
   detail: ["summary", "status", "assignee", "reporter", "priority", "issuetype", "labels", "created", "updated", "description", "comment"],
+  detailShowEmpty: [],
   detailWidth: 75,
   filters: ["assignee"],
   names: {},
@@ -378,7 +379,7 @@ function parseConfig(text2, source) {
   if (text2 === null) return DEFAULT_CONFIG;
   const raw = parseJson(text2, source);
   const unknown = Object.keys(raw).filter((k) => !Object.hasOwn(DEFAULT_CONFIG, k));
-  if (unknown.length) throw new ConfigError(`${source}: unknown key "${unknown[0]}" (expected credentials, boards, card, detail, detailWidth, filters, names, colors, agent)`);
+  if (unknown.length) throw new ConfigError(`${source}: unknown key "${unknown[0]}" (expected credentials, boards, card, detail, detailShowEmpty, detailWidth, filters, names, colors, agent)`);
   const credentials = raw.credentials ?? DEFAULT_CONFIG.credentials;
   if (typeof credentials !== "string" || !credentials) throw new ConfigError(`${source}: "credentials" must be a file path`);
   const boards = raw.boards ?? DEFAULT_CONFIG.boards;
@@ -387,13 +388,15 @@ function parseConfig(text2, source) {
   if (!Array.isArray(card) || !card.length || !card.every((f) => typeof f === "string" && f)) throw new ConfigError(`${source}: "card" must be a non-empty array of field ids`);
   const detail = raw.detail ?? DEFAULT_CONFIG.detail;
   if (!Array.isArray(detail) || !detail.length || !detail.every((f) => typeof f === "string" && f)) throw new ConfigError(`${source}: "detail" must be a non-empty array of field ids`);
+  const detailShowEmpty = raw.detailShowEmpty ?? DEFAULT_CONFIG.detailShowEmpty;
+  if (!Array.isArray(detailShowEmpty) || !detailShowEmpty.every((f) => typeof f === "string" && f)) throw new ConfigError(`${source}: "detailShowEmpty" must be an array of field ids`);
   const detailWidth = raw.detailWidth ?? DEFAULT_CONFIG.detailWidth;
   if (typeof detailWidth !== "number" || !(detailWidth >= 30 && detailWidth <= 100)) throw new ConfigError(`${source}: "detailWidth" must be a number from 30 to 100 (percent of the pane's width)`);
   const filters = raw.filters ?? DEFAULT_CONFIG.filters;
   if (!Array.isArray(filters) || !filters.every((f) => typeof f === "string" && f)) throw new ConfigError(`${source}: "filters" must be an array of field ids`);
   const names = raw.names ?? DEFAULT_CONFIG.names;
   if (typeof names !== "object" || names === null || Array.isArray(names) || !Object.values(names).every((n) => typeof n === "string" && n.trim())) throw new ConfigError(`${source}: "names" must be an object that maps field ids to display names (non-empty strings)`);
-  return { credentials, boards, card, detail, detailWidth, filters, names, colors: parseColors(raw.colors, source), agent: parseAgent(raw.agent, source) };
+  return { credentials, boards, card, detail, detailShowEmpty, detailWidth, filters, names, colors: parseColors(raw.colors, source), agent: parseAgent(raw.agent, source) };
 }
 function parseColor(v, key, source) {
   if (typeof v === "string" && (v === "none" || THEME_COLORS.includes(v) || /^#(?:[0-9a-f]{6}|[0-9a-f]{8})$/i.test(v))) return v;
@@ -473,7 +476,7 @@ async function loadConfig() {
   const { path, text: text2 } = await locateConfig();
   return { config: parseConfig(text2, path), path, text: text2 };
 }
-var serializeConfig = (c) => JSON.stringify({ credentials: c.credentials, boards: c.boards, card: c.card, detail: c.detail, detailWidth: c.detailWidth, filters: c.filters, names: c.names, colors: c.colors, agent: c.agent }, null, 2) + "\n";
+var serializeConfig = (c) => JSON.stringify({ credentials: c.credentials, boards: c.boards, card: c.card, detail: c.detail, detailShowEmpty: c.detailShowEmpty, detailWidth: c.detailWidth, filters: c.filters, names: c.names, colors: c.colors, agent: c.agent }, null, 2) + "\n";
 async function saveConfig(loaded, next) {
   const text2 = serializeConfig(parseConfig(serializeConfig(next), loaded.path));
   try {
@@ -1086,7 +1089,7 @@ var Jira = class extends View {
       this.agentFolderInput.set_value(config.agent.folder);
       this.refreshAgents(cx2);
       for (const [list] of LISTS) this.fieldInput[list].set_value("");
-      this.settings = { boards: config.boards, card: config.card, detail: config.detail, filters: config.filters, context: config.agent.context, colors: config.colors, skills: config.agent.skills, detailWidth: config.detailWidth, names: config.names, available: [], boardsError: null, error, saving: false };
+      this.settings = { boards: config.boards, card: config.card, detail: config.detail, filters: config.filters, context: config.agent.context, colors: config.colors, skills: config.agent.skills, detailWidth: config.detailWidth, detailShowEmpty: config.detailShowEmpty, names: config.names, available: [], boardsError: null, error, saving: false };
       cx2.notify();
       try {
         const creds = await loadCredentials(config);
@@ -1105,7 +1108,7 @@ var Jira = class extends View {
     this.draft(cx, { saving: true, error: null });
     cx.spawn(async (cx2) => {
       try {
-        await saveConfig(snapshot, { credentials: this.credsInput.value().trim(), boards: d.boards, card: d.card, detail: d.detail, filters: d.filters, detailWidth: d.detailWidth, names: d.names, colors: d.colors, agent: this.agentDraft(d) });
+        await saveConfig(snapshot, { credentials: this.credsInput.value().trim(), boards: d.boards, card: d.card, detail: d.detail, filters: d.filters, detailWidth: d.detailWidth, detailShowEmpty: d.detailShowEmpty, names: d.names, colors: d.colors, agent: this.agentDraft(d) });
         if (g === this.settingsGen) this.closeSettings(cx2);
         this.reload(cx2);
       } catch (e) {
@@ -1539,7 +1542,7 @@ var Jira = class extends View {
   // The scrolling middle: a two-column property grid, then the description and comments, with a rule between sections.
   detailBody(card, d) {
     const t = theme();
-    const fields = this.config.detail.filter((id) => !HEADER_FIELDS2.has(id) && !FOOTER_FIELDS.has(id)).map((id) => ({ id, text: renderField(id, card) })).filter((r) => r.text || EDITABLE_FIELDS.has(r.id) || r.id === "development" && d.dev);
+    const fields = this.config.detail.filter((id) => !HEADER_FIELDS2.has(id) && !FOOTER_FIELDS.has(id)).map((id) => ({ id, text: renderField(id, card) || (this.config.detailShowEmpty.includes(id) ? "None" : "") })).filter((r) => r.text || EDITABLE_FIELDS.has(r.id) || r.id === "development" && d.dev);
     const props = fields.filter((r) => !LONG_FIELDS.has(r.id));
     const sections = [
       ...props.length ? [h_flex().flex_wrap().gap_y(18).children(props.map((r) => v_flex().w(r.id === "labels" ? "100%" : "50%").pr(16).gap(6).child(caption(this.label(r.id))).child(r.id === "labels" ? this.labelsEditor(card, d) : r.id === "assignee" ? this.assigneeEditor(card, d, r.text) : this.detailValue(r.id, r.text))))] : [],

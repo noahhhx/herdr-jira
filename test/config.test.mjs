@@ -100,3 +100,17 @@ describe('parseConfig names', () => {
     assert.deepEqual(config.parseConfig(config.serializeConfig(c), 'c.json').names, c.names);
   });
 });
+
+describe('parseConfig detailShowEmpty', () => {
+  const parse = (v) => config.parseConfig(JSON.stringify({ detailShowEmpty: v }), 'c.json').detailShowEmpty;
+  it('defaults to empty', () => assert.deepEqual(config.parseConfig('{}', 'c.json').detailShowEmpty, []));
+  it('accepts field ids and round-trips through the serializer', () => {
+    assert.deepEqual(parse(['customfield_10062']), ['customfield_10062']);
+    const c = config.parseConfig(JSON.stringify({ detailShowEmpty: ['a'] }), 'c.json');
+    assert.deepEqual(JSON.parse(config.serializeConfig(c)).detailShowEmpty, ['a']);
+  });
+  it('rejects non-arrays and empty ids', () => {
+    assert.throws(() => parse('x'), /detailShowEmpty/);
+    assert.throws(() => parse(['']), /detailShowEmpty/);
+  });
+});
