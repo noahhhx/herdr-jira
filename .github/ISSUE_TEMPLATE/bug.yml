@@ -27,7 +27,7 @@ body:
     attributes:
       label: Versions
       description: herdr-jira version, `herdr-app --version`, and OS.
-      placeholder: herdr-jira 0.0.3, herdr-app 0.1.15, NixOS
+      placeholder: herdr-jira 0.0.4, herdr-app 0.1.15, NixOS
     validations:
       required: true
   - type: dropdown

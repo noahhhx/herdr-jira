@@ -5,6 +5,8 @@ early previews; 0.1.0 will be the first polished one.
 
 ## Unreleased
 
+## [0.0.4] - 2026-12-16
+
 - Show empty fields (#17): `detailShowEmpty` in the config lists field ids
   whose rows in the issue overlay show "None" when unset, such as
   `["customfield_10062"]`. It defaults to none, so nothing changes until you set it.
@@ -71,6 +73,7 @@ First release.
 - Commands: `jira.reload`, `jira.settings`, `jira.open`, `jira.send`, `jira.move`,
   `jira.filter`.
 
+[0.0.4]: https://github.com/noahhhx/herdr-jira/releases/tag/v0.0.4
 [0.0.3]: https://github.com/noahhhx/herdr-jira/releases/tag/v0.0.3
 [0.0.2]: https://github.com/noahhhx/herdr-jira/releases/tag/v0.0.2
 [0.0.1]: https://github.com/noahhhx/herdr-jira/releases/tag/v0.0.1
