@@ -15,7 +15,10 @@
   {
     "version": "0.0.3",
     "title": "0.0.3",
-    "aliases": []
+    "aliases": [],
+    "properties": {
+      "hidden": true
+    }
   },
   {
     "version": "0.0.2",
