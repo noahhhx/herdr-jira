@@ -38,6 +38,7 @@ The site is MkDocs Material over `docs/`, versioned with mike on GitHub Pages.
 ```sh
 mkdocs serve                # live preview on http://127.0.0.1:8000
 mkdocs build --strict       # what pull requests run; must have no warnings
+scripts/docs-lock           # regenerate hashed requirements-docs.lock after editing requirements-docs.txt
 scripts/docs-shots          # regenerate docs/img/*.png; needs the running Herdr
 ```
 

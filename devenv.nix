@@ -8,11 +8,11 @@
     npm.install.enable = true;
   };
 
-  # MkDocs and mike for the docs site. requirements-docs.txt is also what CI installs.
+  # MkDocs and mike for the docs site. requirements-docs.lock (from scripts/docs-lock) is also what CI installs.
   languages.python = {
     enable = true;
     venv.enable = true;
-    venv.requirements = ./requirements-docs.txt;
+    venv.requirements = ./requirements-docs.lock;
   };
 
   # jq: scripts/dev-load parses herdr-app JSON. zip: scripts/release-assets.
