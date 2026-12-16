@@ -658,7 +658,7 @@ export async function startFakeJira({ port = 0 } = {}) {
     } catch (e) {
       if (!(e instanceof HttpError)) {
         console.error('fake-jira: internal error', e);
-        return send(res, 500, errBody([String(e)]));
+        return send(res, 500, errBody(['Internal server error.']));
       }
       out = { status: e.status, body: errBody(e.messages, e.errors) };
     }
