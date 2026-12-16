@@ -34,25 +34,8 @@ And open the board:
 herdr-app do tab.new --name Jira --mod jira
 ```
 
-To open it in one click, add a **Jira** button with an icon to the right end of
-Herdr's tab bar, next to **Files** and **Changes**. It goes to the space's Jira
-tab, or opens one. Herdr won't let a mod add it, so you edit a copy of the tab
-bar:
-
-1. Copy the layout and tab bar, then point the copy's `tabs` block at
-   `my-tabs` in `~/.config/herdr-app/layouts/my-layout.json`:
-
-   ```sh
-   herdr-app do layout.clone '{"name":"main","as":"my-layout"}'
-   herdr-app do mod.clone '{"name":"tabs","as":"my-tabs"}'
-   ```
-
-2. Save the Jira icon as `~/.config/herdr-app/mods/my-tabs/jira.svg`, add the
-   button to `render` in `mods/my-tabs/main.js`, and run
-   `herdr-app check ~/.config/herdr-app/mods/my-tabs`.
-
-The [tab-bar guide](docs/install.md#add-a-jira-button-to-the-tab-bar) has the
-icon and the code to paste.
+To open it from a Jira button in the tab bar, see
+[Add a Jira button](docs/install.md#add-a-jira-button-to-the-tab-bar).
 
 ## Learn more
 
