@@ -189,6 +189,9 @@ export default class Jira extends View {
   private get send() { return this.overlay?.kind === "send" ? this.overlay : null; }
   private get menu() { return this.overlay?.kind === "menu" ? this.overlay : null; } // `at` stays null until the root, which the pointer is measured against, sees the press
   private detailGen = 0;
+  private pressInDetail = false; // set by the issue panel's press handler, which runs before the backdrop's
+  // Presses reach the board even under an overlay, and stopping one there would cancel a text selection in the overlay.
+  private keepPressOffCard = (_: unknown, cx: Context) => { if (!this.overlay) cx.stop_propagation(); };
   private devSummaries = new Map<string, DevSummary>(); // issue id -> its development summary, kept across board refreshes until a reload
   private devQueue: Card[] = []; // cards waiting for a summary
   private devPending = new Set<string>(); // ids queued or in flight
@@ -1044,13 +1047,19 @@ export default class Jira extends View {
     const panel = v_flex().id("detail").track_focus(this.detailFocus).w(`${this.config?.detailWidth ?? DEFAULT_CONFIG.detailWidth}%`).max_h("85%").rounded(12).overflow_hidden()
       .bg(t.popover).border_1().border_color(t.border).shadow_lg().text_size(13)
       .on_key_down((e, cx) => { if (e.key === "escape") (d.editing || d.picker ? this.cancelEdit(cx) : this.closeDetail(cx)); })
-      .on_mouse_down("left", (_, cx) => cx.stop_propagation())
-      .on_mouse_up("left", (_, cx) => cx.stop_propagation())
+      .on_mouse_down("left", () => { this.pressInDetail = true; }) // not stopped: TextView starts a selection only if no handler stops the press
+      .on_mouse_up("left", (_, cx) => cx.stop_propagation()) // keeps a click in the panel from reaching a card's arrows below
       .child(header)
       .child(v_flex().id("detail-body").flex_1().min_h_0().overflow_y_scroll().px(24).py(20).gap(12).when(!!failure && v.kind === "ready", (e) => e.child(failure!)).child(body))
       .child(footer);
     return div().id("detail-backdrop").absolute().inset(0).flex().items_center().justify_center().bg("#00000099")
-      .on_mouse_down("left", (_, cx) => { cx.stop_propagation(); this.closeDetail(cx); })
+      .on_mouse_down("left", (_, cx) => {
+        const inside = this.pressInDetail;
+        this.pressInDetail = false;
+        if (inside) return;
+        cx.stop_propagation();
+        this.closeDetail(cx);
+      })
       .on_scroll_wheel((_, cx) => cx.stop_propagation()) // the board below must not scroll
       .on_mouse_down("right", (_, cx) => cx.stop_propagation())
       .on_mouse_up("left", (_, cx) => cx.stop_propagation())
@@ -1063,7 +1072,7 @@ export default class Jira extends View {
     const status = a.status ?? "started";
     return h_flex().id(id).gap(6).items_center().px(8).py(2).rounded_full().flex_none().cursor_pointer().bg(tint(tone, 0.14))
       .hover((h) => h.bg(tint(tone, 0.28)))
-      .on_mouse_down("left", (_, cx) => cx.stop_propagation())
+      .on_mouse_down("left", this.keepPressOffCard)
       .on_click(() => focusAgent(a))
       .child(div().size(6).rounded_full().bg(tone))
       .child(div().text_size(11).font_semibold().text_color(tone).child(named ? `${a.program.toLowerCase()} · ${status}` : status));
@@ -1555,6 +1564,7 @@ export default class Jira extends View {
     const max = sc.content - sc.viewport;
     const thumb = Math.min(sc.viewport, Math.max(24, sc.viewport * sc.viewport / Math.max(1, sc.content)));
     const grab = (via: "thumb" | "pan") => (e: { position: Point }, cx: Context) => {
+      if (this.overlay) return;
       this.scrollGrab = { column: index, via, startY: e.position.y, startOffset: offset };
       this.showBar(index, cx);
       cx.stop_propagation();
@@ -1590,14 +1600,14 @@ export default class Jira extends View {
       const enabled = column + step >= 0 && column + step < s.columns.length;
       return div().id(`mv-${card.key}-${dir}`).px(8).rounded(4).text_color(enabled ? t.foreground : t.dim)
         .when(enabled, (e) => e.cursor_pointer().hover((h) => h.bg(t.hover)).on_click((_, cx) => this.move(cx, card.key, column + step)))
-        .on_mouse_down("left", (_, cx) => cx.stop_propagation())
+        .on_mouse_down("left", this.keepPressOffCard)
         .child(dir);
     };
     return this.cardBody(card).id(`card-${card.key}`)
       .when(this.drag?.key === card.key, (e) => e.opacity(0.25))
       .when(!!this.drag, (e) => e.cursor_grabbing()).when(!this.drag, (e) => e.cursor_grab())
       .on_mouse_down("left", (e, cx) => {
-        if (!e.local_position || !e.bounds) return;
+        if (this.overlay || !e.local_position || !e.bounds) return; // see keepPressOffCard
         this.drag = { key: card.key, from: column, over: column, grab: e.local_position, size: { width: e.bounds.width, height: e.bounds.height }, press: e.position, at: null };
         cx.notify();
       })
