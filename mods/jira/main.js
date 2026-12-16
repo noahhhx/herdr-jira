@@ -99,7 +99,7 @@ var FIELDS = {
 var commentsOf = (card) => parseComments(card.fields.comment);
 var KNOWN_FIELDS = Object.keys(FIELDS);
 var def = (id) => Object.hasOwn(FIELDS, id) ? FIELDS[id] : generic(id, id);
-var label = (id) => def(id).label;
+var label = (id, names) => Object.hasOwn(names, id) ? names[id] : def(id).label;
 var jiraFields = (card) => [.../* @__PURE__ */ new Set([...card.map((id) => def(id).jiraField), "status"])];
 function filterValues(id, card) {
   const raw = card.fields[def(id).jiraField];
@@ -180,7 +180,7 @@ async function findSkills(roots, fs) {
 
 // src/agent.ts
 var HEADER_FIELDS = /* @__PURE__ */ new Set(["key", "summary"]);
-function buildTask(card, site, context, prompt, extra, skills = []) {
+function buildTask(card, site, context, prompt, extra, skills = [], names = {}) {
   const parts2 = [prompt.trim(), skillsSection(skills)];
   let group = [`Jira issue ${card.key}: ${renderField("summary", card)}`, `Link: ${site}/browse/${card.key}`];
   const flush = () => {
@@ -205,7 +205,7 @@ ${comments.join("\n")}`);
       }
     } else {
       const value = renderField(id, card);
-      if (value) group.push(`${label(id)}: ${value}`);
+      if (value) group.push(`${label(id, names)}: ${value}`);
     }
   }
   flush();
@@ -357,6 +357,7 @@ var DEFAULT_CONFIG = {
   detail: ["summary", "status", "assignee", "reporter", "priority", "issuetype", "labels", "created", "updated", "description", "comment"],
   detailWidth: 75,
   filters: ["assignee"],
+  names: {},
   colors: { categories: { new: "accent", indeterminate: "working", done: "ansi2" }, statuses: {} },
   agent: { command: ["pi"], prompt: "", folder: "~", context: ["issuetype", "status", "priority", "labels", "description", "comment"], skills: { global: ["~/.claude/skills", "~/.agents/skills"], local: [".claude/skills", ".agents/skills"], default: [] } }
 };
@@ -377,7 +378,7 @@ function parseConfig(text2, source) {
   if (text2 === null) return DEFAULT_CONFIG;
   const raw = parseJson(text2, source);
   const unknown = Object.keys(raw).filter((k) => !Object.hasOwn(DEFAULT_CONFIG, k));
-  if (unknown.length) throw new ConfigError(`${source}: unknown key "${unknown[0]}" (expected credentials, boards, card, detail, detailWidth, filters, colors, agent)`);
+  if (unknown.length) throw new ConfigError(`${source}: unknown key "${unknown[0]}" (expected credentials, boards, card, detail, detailWidth, filters, names, colors, agent)`);
   const credentials = raw.credentials ?? DEFAULT_CONFIG.credentials;
   if (typeof credentials !== "string" || !credentials) throw new ConfigError(`${source}: "credentials" must be a file path`);
   const boards = raw.boards ?? DEFAULT_CONFIG.boards;
@@ -390,7 +391,9 @@ function parseConfig(text2, source) {
   if (typeof detailWidth !== "number" || !(detailWidth >= 30 && detailWidth <= 100)) throw new ConfigError(`${source}: "detailWidth" must be a number from 30 to 100 (percent of the pane's width)`);
   const filters = raw.filters ?? DEFAULT_CONFIG.filters;
   if (!Array.isArray(filters) || !filters.every((f) => typeof f === "string" && f)) throw new ConfigError(`${source}: "filters" must be an array of field ids`);
-  return { credentials, boards, card, detail, detailWidth, filters, colors: parseColors(raw.colors, source), agent: parseAgent(raw.agent, source) };
+  const names = raw.names ?? DEFAULT_CONFIG.names;
+  if (typeof names !== "object" || names === null || Array.isArray(names) || !Object.values(names).every((n) => typeof n === "string" && n.trim())) throw new ConfigError(`${source}: "names" must be an object that maps field ids to display names (non-empty strings)`);
+  return { credentials, boards, card, detail, detailWidth, filters, names, colors: parseColors(raw.colors, source), agent: parseAgent(raw.agent, source) };
 }
 function parseColor(v, key, source) {
   if (typeof v === "string" && (v === "none" || THEME_COLORS.includes(v) || /^#(?:[0-9a-f]{6}|[0-9a-f]{8})$/i.test(v))) return v;
@@ -470,7 +473,7 @@ async function loadConfig() {
   const { path, text: text2 } = await locateConfig();
   return { config: parseConfig(text2, path), path, text: text2 };
 }
-var serializeConfig = (c) => JSON.stringify({ credentials: c.credentials, boards: c.boards, card: c.card, detail: c.detail, detailWidth: c.detailWidth, filters: c.filters, colors: c.colors, agent: c.agent }, null, 2) + "\n";
+var serializeConfig = (c) => JSON.stringify({ credentials: c.credentials, boards: c.boards, card: c.card, detail: c.detail, detailWidth: c.detailWidth, filters: c.filters, names: c.names, colors: c.colors, agent: c.agent }, null, 2) + "\n";
 async function saveConfig(loaded, next) {
   const text2 = serializeConfig(parseConfig(serializeConfig(next), loaded.path));
   try {
@@ -1083,7 +1086,7 @@ var Jira = class extends View {
       this.agentFolderInput.set_value(config.agent.folder);
       this.refreshAgents(cx2);
       for (const [list] of LISTS) this.fieldInput[list].set_value("");
-      this.settings = { boards: config.boards, card: config.card, detail: config.detail, filters: config.filters, context: config.agent.context, colors: config.colors, skills: config.agent.skills, detailWidth: config.detailWidth, available: [], boardsError: null, error, saving: false };
+      this.settings = { boards: config.boards, card: config.card, detail: config.detail, filters: config.filters, context: config.agent.context, colors: config.colors, skills: config.agent.skills, detailWidth: config.detailWidth, names: config.names, available: [], boardsError: null, error, saving: false };
       cx2.notify();
       try {
         const creds = await loadCredentials(config);
@@ -1102,7 +1105,7 @@ var Jira = class extends View {
     this.draft(cx, { saving: true, error: null });
     cx.spawn(async (cx2) => {
       try {
-        await saveConfig(snapshot, { credentials: this.credsInput.value().trim(), boards: d.boards, card: d.card, detail: d.detail, filters: d.filters, detailWidth: d.detailWidth, colors: d.colors, agent: this.agentDraft(d) });
+        await saveConfig(snapshot, { credentials: this.credsInput.value().trim(), boards: d.boards, card: d.card, detail: d.detail, filters: d.filters, detailWidth: d.detailWidth, names: d.names, colors: d.colors, agent: this.agentDraft(d) });
         if (g === this.settingsGen) this.closeSettings(cx2);
         this.reload(cx2);
       } catch (e) {
@@ -1185,6 +1188,8 @@ var Jira = class extends View {
   defaultFolder() {
     return localStorage.getItem(this.lastFolder()) || expand(this.config.agent.folder);
   }
+  // A field's display name, with the config's `names` applied.
+  label = (id) => label(id, this.config?.names ?? {});
   // The fields a task may carry: every known one (so each chip has its value), plus what the config names.
   agentFields = () => jiraFields([...KNOWN_FIELDS, ...this.config.agent.context]);
   contextOrder(ids) {
@@ -1334,7 +1339,7 @@ var Jira = class extends View {
     this.shell ??= (await exec4("sh", ["-c", 'printf %s "$SHELL"'])).stdout.trim() || "/bin/sh";
     const key = o.card.key;
     const tabId = newId("tb");
-    const task = buildTask(o.card, this.site, o.context, this.config.agent.prompt, o.extra, o.skills);
+    const task = buildTask(o.card, this.site, o.context, this.config.agent.prompt, o.extra, o.skills, this.config.names);
     const spaceId = spaceFor(spaces(), panes(), folder) ?? newId("sp");
     const r = await hc(launchArgs({ folder, spaceId, tabId, key, site: this.site, shell: this.shell, command: o.command, task }));
     if (r.code !== 0) throw new Error(r.stderr.trim() || `hc run exited with ${r.code}`);
@@ -1498,7 +1503,7 @@ var Jira = class extends View {
     const busy = d.pending !== null;
     const editing = d.editing === "description";
     const edit = div().id("description-edit").px(8).py(2).rounded(4).flex_none().text_size(12).font_medium().text_color(t.muted).when(busy, (e) => e.opacity(0.5)).when(!busy, (e) => e.cursor_pointer().hover((h) => h.bg(t.hover).text_color(t.foreground)).on_click((_, cx) => this.editDescription(cx, card))).child("Edit");
-    return v_flex().gap(10).child(h_flex().gap(8).items_center().child(caption(label("description"))).when(!editing, (e) => e.child(edit))).child(editing ? v_flex().gap(8).child(this.textArea(this.descriptionInput, busy)).child(h_flex().gap(8).justify_end().child(this.actionButton("description-cancel", "Cancel", false, busy, (cx) => this.cancelEdit(cx))).child(this.actionButton("description-save", "Save", true, busy, (cx) => this.mutate(cx, { kind: "description", text: this.descriptionInput.value() })))) : text2 ? paragraphs("description", text2) : div().text_color(t.dim).child("No description"));
+    return v_flex().gap(10).child(h_flex().gap(8).items_center().child(caption(this.label("description"))).when(!editing, (e) => e.child(edit))).child(editing ? v_flex().gap(8).child(this.textArea(this.descriptionInput, busy)).child(h_flex().gap(8).justify_end().child(this.actionButton("description-cancel", "Cancel", false, busy, (cx) => this.cancelEdit(cx))).child(this.actionButton("description-save", "Save", true, busy, (cx) => this.mutate(cx, { kind: "description", text: this.descriptionInput.value() })))) : text2 ? paragraphs("description", text2) : div().text_color(t.dim).child("No description"));
   }
   // Comments oldest first; a line joins each avatar to the next, like a chat thread.
   commentThread(card, d) {
@@ -1522,7 +1527,7 @@ var Jira = class extends View {
       h_flex().gap(8).items_center().child(div().text_color(t.dim).child("\u2442")).child(div().min_w_0().flex_1().truncate().text_color(t.foreground).child(b.name)),
       ...b.repo ? [div().text_size(12).text_color(t.muted).child(b.repo)] : []
     ])));
-    return v_flex().gap(10).child(caption(label("development"))).child(body);
+    return v_flex().gap(10).child(caption(this.label("development"))).child(body);
   }
   // The assignee value is a button that opens the picker below it.
   assigneeEditor(card, d, text2) {
@@ -1537,8 +1542,8 @@ var Jira = class extends View {
     const fields = this.config.detail.filter((id) => !HEADER_FIELDS2.has(id) && !FOOTER_FIELDS.has(id)).map((id) => ({ id, text: renderField(id, card) })).filter((r) => r.text || EDITABLE_FIELDS.has(r.id) || r.id === "development" && d.dev);
     const props = fields.filter((r) => !LONG_FIELDS.has(r.id));
     const sections = [
-      ...props.length ? [h_flex().flex_wrap().gap_y(18).children(props.map((r) => v_flex().w(r.id === "labels" ? "100%" : "50%").pr(16).gap(6).child(caption(label(r.id))).child(r.id === "labels" ? this.labelsEditor(card, d) : r.id === "assignee" ? this.assigneeEditor(card, d, r.text) : this.detailValue(r.id, r.text))))] : [],
-      ...fields.filter((r) => LONG_FIELDS.has(r.id)).map((r) => r.id === "comment" ? this.commentThread(card, d) : r.id === "development" ? this.devSection(d.dev) : r.id === "description" ? this.descriptionSection(card, d, r.text) : v_flex().gap(10).child(caption(label(r.id))).child(paragraphs(r.id, r.text)))
+      ...props.length ? [h_flex().flex_wrap().gap_y(18).children(props.map((r) => v_flex().w(r.id === "labels" ? "100%" : "50%").pr(16).gap(6).child(caption(this.label(r.id))).child(r.id === "labels" ? this.labelsEditor(card, d) : r.id === "assignee" ? this.assigneeEditor(card, d, r.text) : this.detailValue(r.id, r.text))))] : [],
+      ...fields.filter((r) => LONG_FIELDS.has(r.id)).map((r) => r.id === "comment" ? this.commentThread(card, d) : r.id === "development" ? this.devSection(d.dev) : r.id === "description" ? this.descriptionSection(card, d, r.text) : v_flex().gap(10).child(caption(this.label(r.id))).child(paragraphs(r.id, r.text)))
     ];
     return v_flex().gap(20).children(sections.map((s, i) => i ? s.pt(20).border_t_1().border_color(t.border) : s));
   }
@@ -1553,7 +1558,7 @@ var Jira = class extends View {
     const type = field("issuetype");
     const status = field("status");
     const tone = card && resolveColor(this.config.colors, statusOf(this.ready()?.statuses ?? /* @__PURE__ */ new Map(), card)) || t.muted;
-    const stamps = [...FOOTER_FIELDS].map((id) => [label(id), field(id)]).filter(([, s]) => s).map(([l, s]) => `${l} ${s}`);
+    const stamps = [...FOOTER_FIELDS].map((id) => [this.label(id), field(id)]).filter(([, s]) => s).map(([l, s]) => `${l} ${s}`);
     const open = h_flex().id("detail-open").gap(6).items_center().px(10).py(5).rounded(6).flex_none().cursor_pointer().border_1().border_color(t.border).text_size(12).font_medium().text_color(t.foreground).hover((h) => h.bg(t.hover)).on_click((_, cx) => cx.open_url(`${this.site}/browse/${d.key}`)).child("Open in Jira").child(div().text_color(t.muted).child("\u2197"));
     const agent = tracked.get(d.key);
     const sendButton = this.actionButton("detail-send", "Send to agent", false, false, (cx) => this.openSend(cx, d.key));
@@ -1628,7 +1633,7 @@ var Jira = class extends View {
         this.folderInput.set_value(f);
         cx.notify();
       })))] : []
-    )).child(row("Context", h_flex().gap(6).items_center().flex_wrap().children(contextIds.map((id) => chip(`send-context-${id}`, label(id), d.context.has(id), (cx) => this.patchSend(cx, d.gen, { context: toggle(id) })))))).child(this.skillsRow(d)).child(row("Extra instructions", this.textArea(this.extraInput, d.pending))).when(v.kind === "error", (e) => e.child(div().px(12).py(8).rounded(6).border_1().border_color(t.blocked).bg(tint(t.blocked, 0.08)).text_color(t.blocked).child(v.kind === "error" ? v.message : "")));
+    )).child(row("Context", h_flex().gap(6).items_center().flex_wrap().children(contextIds.map((id) => chip(`send-context-${id}`, this.label(id), d.context.has(id), (cx) => this.patchSend(cx, d.gen, { context: toggle(id) })))))).child(this.skillsRow(d)).child(row("Extra instructions", this.textArea(this.extraInput, d.pending))).when(v.kind === "error", (e) => e.child(div().px(12).py(8).rounded(6).border_1().border_color(t.blocked).bg(tint(t.blocked, 0.08)).text_color(t.blocked).child(v.kind === "error" ? v.message : "")));
     const footer = h_flex().flex_none().gap(8).items_center().px(24).py(12).border_t_1().border_color(t.border).bg(t.surface).child(d.error ? div().flex_1().min_w_0().text_size(12).text_color(t.blocked).child(d.error) : div().flex_1().text_size(12).text_color(t.dim).child(v.kind === "loading" ? "Loading the issue\u2026" : d.pending ? "Starting\u2026" : "Esc to close")).child(this.actionButton("send-cancel", "Cancel", false, false, (cx) => this.closeSend(cx))).child(this.actionButton("send-start", "Start agent", true, busy, (cx) => this.submitSend(cx)));
     const panel = v_flex().id("send").track_focus(this.sendFocus).w("85%").max_w(640).max_h("85%").rounded(12).overflow_hidden().bg(t.popover).border_1().border_color(t.border).shadow_lg().text_size(13).on_key_down((e, cx) => {
       if (e.key === "escape") this.closeSend(cx);
@@ -1685,10 +1690,10 @@ var Jira = class extends View {
     const icon = (id, text2, enabled, danger, onClick) => div().id(id).w(22).h(22).flex_none().rounded(4).flex().items_center().justify_center().text_color(enabled ? t.muted : t.dim).when(enabled, (e) => e.cursor_pointer().hover((h) => h.bg(t.hover).text_color(danger ? t.blocked : t.foreground)).on_click((_, cx) => onClick(cx))).child(text2);
     const row = (id, i) => (
       // element ids by index: a config may repeat a field id
-      h_flex().id(`row-${list}-${i}`).gap(8).items_center().px(10).py(6).hover((h) => h.bg(t.hover)).when(i < ids.length - 1, (e) => e.border_b_1().border_color(t.border)).child(div().w(20).flex_none().text_size(11).text_color(t.dim).child(String(i + 1))).child(h_flex().flex_1().min_w_0().gap(8).items_center().child(div().text_color(t.foreground).child(label(id))).when(label(id).toLowerCase() !== id.toLowerCase(), (e) => e.child(div().text_size(11).text_color(t.dim).child(id)))).child(h_flex().gap(2).flex_none().child(icon(`up-${list}-${i}`, "\u2191", i > 0, false, (cx) => this.draft(cx, { [list]: move(i, -1) }))).child(icon(`down-${list}-${i}`, "\u2193", i < ids.length - 1, false, (cx) => this.draft(cx, { [list]: move(i, 1) }))).child(icon(`rm-${list}-${i}`, "\u2715", list === "filters" || list === "context" || ids.length > 1, true, (cx) => this.draft(cx, { [list]: ids.filter((_, j) => j !== i) }))))
+      h_flex().id(`row-${list}-${i}`).gap(8).items_center().px(10).py(6).hover((h) => h.bg(t.hover)).when(i < ids.length - 1, (e) => e.border_b_1().border_color(t.border)).child(div().w(20).flex_none().text_size(11).text_color(t.dim).child(String(i + 1))).child(h_flex().flex_1().min_w_0().gap(8).items_center().child(div().text_color(t.foreground).child(label(id, d.names))).when(label(id, d.names).toLowerCase() !== id.toLowerCase(), (e) => e.child(div().text_size(11).text_color(t.dim).child(id)))).child(h_flex().gap(2).flex_none().child(icon(`up-${list}-${i}`, "\u2191", i > 0, false, (cx) => this.draft(cx, { [list]: move(i, -1) }))).child(icon(`down-${list}-${i}`, "\u2193", i < ids.length - 1, false, (cx) => this.draft(cx, { [list]: move(i, 1) }))).child(icon(`rm-${list}-${i}`, "\u2715", list === "filters" || list === "context" || ids.length > 1, true, (cx) => this.draft(cx, { [list]: ids.filter((_, j) => j !== i) }))))
     );
     const addable = KNOWN_FIELDS.filter((f) => !ids.includes(f));
-    const pill = (f) => div().id(`add-${list}-${f}`).px(8).py(3).rounded(12).flex_none().border_1().border_dashed().border_color(t.border).text_size(12).text_color(t.muted).cursor_pointer().hover((h) => h.bg(t.hover).text_color(t.foreground)).on_click((_, cx) => this.draft(cx, { [list]: [...ids, f] })).child(`+ ${label(f)}`);
+    const pill = (f) => div().id(`add-${list}-${f}`).px(8).py(3).rounded(12).flex_none().border_1().border_dashed().border_color(t.border).text_size(12).text_color(t.muted).cursor_pointer().hover((h) => h.bg(t.hover).text_color(t.foreground)).on_click((_, cx) => this.draft(cx, { [list]: [...ids, f] })).child(`+ ${label(f, d.names)}`);
     return this.section(
       title,
       desc,
@@ -1873,7 +1878,7 @@ var Jira = class extends View {
     const groups = ids.map((id) => {
       const picked = this.filter.get(id) ?? /* @__PURE__ */ new Set();
       const values = [.../* @__PURE__ */ new Set([...s.cards.flatMap((c) => filterValues(id, c)), ...picked])].sort((a, b) => +last.has(a) - +last.has(b) || a.localeCompare(b));
-      return h_flex().gap(6).items_center().flex_wrap().child(div().text_size(11).font_semibold().text_color(t.dim).child(label(id).toUpperCase())).children(values.map((v) => chip(
+      return h_flex().gap(6).items_center().flex_wrap().child(div().text_size(11).font_semibold().text_color(t.dim).child(this.label(id).toUpperCase())).children(values.map((v) => chip(
         `filter-${id}-${v}`,
         PERSON_FIELDS.has(id) && !last.has(v) ? h_flex().gap(6).items_center().child(avatar(v, 16)).child(v) : v,
         picked.has(v),

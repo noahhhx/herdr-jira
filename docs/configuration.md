@@ -14,6 +14,7 @@ yourself. Every key is optional, and these are the defaults:
   "detail": ["summary", "status", "assignee", "reporter", "priority", "issuetype", "labels", "created", "updated", "description", "comment"],
   "detailWidth": 75,
   "filters": ["assignee"],
+  "names": {},
   "colors": {
     "categories": { "new": "accent", "indeterminate": "working", "done": "ansi2" },
     "statuses": {}
@@ -40,6 +41,7 @@ yourself. Every key is optional, and these are the defaults:
 | `detail` | The fields in the issue overlay, in order. The key and summary always head the overlay, and empty values are skipped. |
 | `detailWidth` | The issue overlay's width, in percent of the pane, from 30 to 100. The overlay grows and shrinks with the pane. Set it in the config file; the settings panel keeps it. |
 | `filters` | The fields you can filter by, in order. May be empty. |
+| `names` | A display name per field id, such as `{"customfield_10062": "Document Update"}`. It labels the field in the issue overlay, on filters, in the settings panel, and in the agent's first message. Set it in the config file; the settings panel keeps it. |
 | `colors.categories` | The color of each Jira status category: `new` (To Do), `indeterminate` (In Progress) and `done`. A key you leave out keeps its default. |
 | `colors.statuses` | A color per Jira status name, matched case-insensitively, such as `{"In Review": "ansi5"}`. It wins over the category. |
 | `agent.command` | The agent program and its arguments. The issue goes last, as the agent's first message. |
@@ -58,7 +60,7 @@ The fields are `key`, `summary`, `status`, `assignee`, `reporter`, `priority`,
 `development`. On a
 card, `comment` is the comment count. In the overlay, it is the comment thread,
 oldest first. Any other id, such as `customfield_10016`, is fetched from Jira and
-shown as plain text.
+shown as plain text, labelled by its id unless `names` gives it a name.
 
 `development` is off by default. On a card it is a badge such as
 `⑂ 1 PR merged · 11 commits`, filled in after the board renders. In the overlay it

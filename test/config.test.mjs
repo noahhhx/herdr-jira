@@ -85,3 +85,18 @@ describe('parseConfig detailWidth', () => {
     for (const w of [29, 101, '90', 'wide']) assert.throws(() => width(w), config.ConfigError, JSON.stringify(w));
   });
 });
+
+describe('parseConfig names', () => {
+  const names = (n) => config.parseConfig(JSON.stringify({ names: n }), 'c.json').names;
+  it('defaults to none and reads a map of field ids to names', () => {
+    assert.deepEqual(config.parseConfig('{}', 'c.json').names, {});
+    assert.deepEqual(names({ customfield_10062: 'Document Update' }), { customfield_10062: 'Document Update' });
+  });
+  it('rejects anything but an object of non-empty strings', () => {
+    for (const n of [[], 'x', { a: '' }, { a: ' ' }, { a: 1 }]) assert.throws(() => names(n), /"names" must be an object/, JSON.stringify(n));
+  });
+  it('survives a serialize round trip', () => {
+    const c = config.parseConfig(JSON.stringify({ names: { customfield_10062: 'Document Update' } }), 'c.json');
+    assert.deepEqual(config.parseConfig(config.serializeConfig(c), 'c.json').names, c.names);
+  });
+});

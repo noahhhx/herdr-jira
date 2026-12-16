@@ -5,6 +5,10 @@ early previews; 0.1.0 will be the first polished one.
 
 ## Unreleased
 
+- Name custom fields (#7): `names` in the config maps a field id to a display
+  name, such as `{"customfield_10062": "Document Update"}`. The issue overlay,
+  filters, settings panel, and agent's first message show the name instead of
+  the id.
 - Fix: dragging across the issue description or a comment highlights the text
   again, and Ctrl+C copies it (#8).
 
