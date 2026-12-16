@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Regenerate requirements-docs.lock (hashed, fully pinned) from requirements-docs.txt.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+nix shell nixpkgs#uv -c uv pip compile requirements-docs.txt --generate-hashes \
+  --python-version 3.13 --no-header -o requirements-docs.lock
