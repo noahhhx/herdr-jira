@@ -5,6 +5,9 @@ early previews; 0.1.0 will be the first polished one.
 
 ## Unreleased
 
+- Fix: dragging across the issue description or a comment highlights the text
+  again, and Ctrl+C copies it (#8).
+
 ## [0.0.3] - 2026-12-15
 
 - Update from inside Herdr: the mod checks GitHub for a newer release, shows a
