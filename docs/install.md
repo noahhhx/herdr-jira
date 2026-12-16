@@ -81,7 +81,8 @@ you already use `ctrl-shift-j`.
 
 ## Add a Jira button to the tab bar
 
-The button sits next to **Files** and **Changes**. It goes to the space's Jira
+The button sits at the right end of the tab bar, next to **Files** and
+**Changes**, and shows a Jira icon like theirs. It goes to the space's Jira
 tab, and opens one when the space has none. It needs your own copy of Herdr's
 tab bar.
 
@@ -94,22 +95,33 @@ tab bar.
 
 2. In `~/.config/herdr-app/layouts/my-layout.json`, find the block with
    `"id": "tabs"` and change its `"mod": "tabs"` to `"mod": "my-tabs"`.
-3. In `~/.config/herdr-app/mods/my-tabs/main.js`, add these lines to `render`,
+3. Save the icon next to your tab bar. It draws in the button's text colour,
+   so it follows your theme.
+
+   ```sh
+   cat > ~/.config/herdr-app/mods/my-tabs/jira.svg <<'SVG'
+   <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="1.75" width="12.5" height="12.5" rx="2.5"/><path d="M5.5 4.75v6.5M8 4.75v3.5M10.5 4.75v5"/></svg>
+   SVG
+   ```
+
+4. In `~/.config/herdr-app/mods/my-tabs/main.js`, add these lines to `render`,
    just before its last `return h_flex().size_full()`:
 
    ```js
    const jiraTab = shown.find(c => panes().some(p => p.tab === c.id && p.mod === "jira"));
-   const jiraButton = h_flex().id("open-jira").h(26).px(8).flex_none().items_center().rounded(6)
+   const jiraButton = h_flex().id("open-jira").h(26).px(8).gap(5).flex_none().items_center().rounded(6)
      .text_size(12).text_color(jiraTab?.active ? t.foreground : t.muted)
      .bg(jiraTab?.active ? t.selected : t.chrome).hover(s => s.bg(t.hover))
      .on_mouse_down("left", stop)
      .on_click(() => jiraTab ? run("tab.select", { id: jiraTab.id }) : run("tab.new", { name: "Jira", mod: "jira" }))
-     .child("Jira");
+     .child(svg("mods/my-tabs/jira.svg").size(14)).child("Jira");
    ```
 
-4. In the same `return`, add `.child(jiraButton)` after the line that adds the
+   To show only the icon, drop `.child("Jira")`.
+
+5. In the same `return`, add `.child(jiraButton)` after the line that adds the
    **Changes** button.
-5. Run `herdr-app check ~/.config/herdr-app/mods/my-tabs`.
+6. Run `herdr-app check ~/.config/herdr-app/mods/my-tabs`.
 
 Herdr doesn't update your copies, and `ctrl-shift-l` switches back to Herdr's
-layout. These steps match the tab bar in Herdr 0.1.15.
+layout. These steps match the tab bar in Herdr 0.1.15 through 0.1.21.
