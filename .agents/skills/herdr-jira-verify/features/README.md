@@ -45,7 +45,7 @@ lists, not only the convenient one.
 - Commands are the mod's own (`docs/board.md`, "Commands"): `jira.reload`,
   `jira.settings`, `jira.open:KEY`, `jira.send:KEY`, `jira.send:KEY:now`,
   `jira.move:KEY:next|prev`, `jira.sprint:ID`, `jira.filter:FIELD:VALUE`,
-  `jira.filter`.
+  `jira.filter`, `jira.edit:FIELD` and `jira.set:FIELD:VALUE` (in an open issue).
 - Never automate the pointer or keys on the person's display. Anything with
   no command (clicks, drags, typing in the overlay) is not agent-drivable.
   Report it as unverified with the reason, or ask the person to do it while

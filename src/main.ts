@@ -10,9 +10,9 @@ import { buildTask, joinCommand, launchArgs, newId, spaceFor, splitCommand, trac
 import type { TrackedAgent } from "./agent";
 import { DEFAULT_CONFIG, expand, loadConfig, loadCredentials, locateConfig, parseConfig, saveConfig } from "./config";
 import { pickColorSpec, type AgentConfig, type ColorsConfig, type Config } from "./config";
-import { KNOWN_FIELDS, commentsOf, descriptionOf, filterValues, jiraFields, label as fieldLabel, mayHaveDev, renderField, textToAdf } from "./fields";
+import { KNOWN_FIELDS, commentsOf, descriptionOf, editValue, filterValues, jiraFields, label as fieldLabel, mayHaveDev, renderField, textToAdf } from "./fields";
 import { JiraClient } from "./jira";
-import type { Assignee, Board, Card, Column, DevDetail, DevSummary, PrState, Sprint, StatusInfo } from "./jira";
+import type { Assignee, Board, Card, Column, DevDetail, DevSummary, FieldEditor, PrState, Sprint, StatusInfo } from "./jira";
 import { findSkills, defaultSelection } from "./skills";
 import type { Skill } from "./skills";
 import { theme, type ThemeColor } from "./theme";
@@ -73,7 +73,9 @@ interface Detail {
   gen: number; // bumped by every open; a result for an older one is dropped
   view: DetailView;
   dev: DevView | null; // the Development section; null unless `development` is in config.detail
-  editing: "description" | null; // which editor is open
+  editing: "description" | { field: string } | null; // which editor is open; a field's is its dropdown (select) or input (text, number)
+  meta: Map<string, FieldEditor>; // how Jira lets each detailEditable field be edited on this issue; a field not in it is read-only
+  fieldError: { field: string; message: string } | null; // why the last write of a custom field failed, shown on its row
   picker: Picker | null; // the assignee picker, when open
   pending: Mutation["kind"] | null; // the write in flight; controls are disabled meanwhile
   error: string | null; // why the last write (or a label check) failed, shown in the overlay
@@ -93,7 +95,8 @@ type Mutation =
   | { kind: "description"; text: string }
   | { kind: "addLabel"; label: string }
   | { kind: "removeLabel"; label: string }
-  | { kind: "assign"; accountId: string | null };
+  | { kind: "assign"; accountId: string | null }
+  | { kind: "setField"; field: string; value: unknown }; // value as Jira's edit endpoint takes it; null clears
 
 // The "Send to agent" dialog: the issue fetched with every field a context chip can carry, and the choices made so far.
 interface Send {
@@ -118,6 +121,7 @@ const FOOTER_FIELDS = new Set(["created", "updated"]);
 const PERSON_FIELDS = new Set(["assignee", "reporter"]);
 const LONG_FIELDS = new Set(["description", "comment", "development"]); // full-width sections below the property grid
 const EDITABLE_FIELDS = new Set(["labels", "description", "comment"]); // shown even when empty, so the first one can be added
+const OWN_EDITORS = new Set([...EDITABLE_FIELDS, ...HEADER_FIELDS, ...FOOTER_FIELDS, ...PERSON_FIELDS, "development"]); // fields detailEditable can't give an editor: they have one of their own, or none
 const PRIORITY_TONE: Record<string, "blocked" | "working" | "accent"> = { Highest: "blocked", High: "blocked", Medium: "working", Low: "accent", Lowest: "accent" };
 
 // A theme color at `alpha` opacity; theme colors are #rrggbb or #rrggbbaa.
@@ -155,6 +159,9 @@ const statusColor = (status: TrackedAgent["status"]): Color => {
 const focusAgent = (a: TrackedAgent) => run("agent.focus", { terminal: a.address });
 
 const labelsOf = (card: Card): string[] => (Array.isArray(card.fields.labels) ? card.fields.labels.filter((l): l is string => typeof l === "string") : []);
+const editingField = (d: Detail): string | null => (typeof d.editing === "object" && d.editing ? d.editing.field : null);
+// The option ids a select or multi-select field holds: its value is an option, or a list of them.
+const optionIds = (v: unknown): string[] => (Array.isArray(v) ? v : [v]).flatMap((o) => (typeof o === "object" && o !== null && typeof (o as { id?: unknown }).id === "string" ? [(o as { id: string }).id] : []));
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const chip = (id: string, label: string | Element, active: boolean, onClick: (cx: Context) => void) => {
   const t = theme();
@@ -204,6 +211,8 @@ export default class Jira extends View {
   private commentInput!: TextareaState; // the overlay's retained text state: created in init, never in render
   private descriptionInput!: TextareaState;
   private labelInput!: InputState;
+  private valueInput!: InputState; // the editor of a text or number field (a multi-line text field uses valueArea)
+  private valueArea!: TextareaState;
   private assigneeInput!: InputState; // the assignee picker's search box
   private pickerGen = 0;
   private commandInput!: InputState; // the settings panel's agent fields: retained, created in init
@@ -234,6 +243,9 @@ export default class Jira extends View {
     this.extraInput = TextareaState.new({ placeholder: "Anything the agent should know or do beyond the issue…", rows: 3 });
     this.commentInput = TextareaState.new({ placeholder: "Add a comment…", rows: 3 });
     this.descriptionInput = TextareaState.new({ placeholder: "Describe the issue…", rows: 8 });
+    this.valueInput = InputState.new({ placeholder: "" });
+    this.valueInput.on("submit", (_, cx) => this.saveField(cx));
+    this.valueArea = TextareaState.new({ placeholder: "", rows: 5 });
     this.labelInput = InputState.new({ placeholder: "add label" });
     this.labelInput.on("submit", (_, cx) => this.addLabel(cx));
     this.assigneeInput = InputState.new({ placeholder: "Search people (Enter asks Jira)" });
@@ -253,10 +265,11 @@ export default class Jira extends View {
     }
     cx.spawn(async (cx) => {
       for (;;) {
-        // "reload", "update", "settings", "open KEY", "send KEY" (dialog), "send KEY now", "move KEY next|prev", "filter FIELD VALUE" (toggle), "filter" (clear), "sprint ID" (toggle)
+        // "reload", "update", "settings", "open KEY", "send KEY" (dialog), "send KEY now", "move KEY next|prev", "filter FIELD VALUE" (toggle), "filter" (clear), "sprint ID" (toggle), "edit FIELD" and "set FIELD VALUE" (in the open issue)
         const raw = await nextCommand();
         const [cmd, key, dir] = raw.split(/[\s:]+/);
         const toggle = /^filter[\s:]+([^\s:]+)[\s:]+(.+)$/.exec(raw);
+        const set = /^set[\s:]+([^\s:]+)[\s:]+(.*)$/.exec(raw);
         if (cmd === "reload") this.reload(cx);
         else if (cmd === "update") this.runUpdate(cx);
         else if (toggle) this.toggleFilter(cx, toggle[1]!, toggle[2]!);
@@ -264,7 +277,9 @@ export default class Jira extends View {
         else if (cmd === "sprint" && key) {
           const sp = this.ready()?.sprints.find((p) => p.id === Number(key));
           if (sp) this.toggleSprint(cx, sp);
-        } else if (cmd === "settings") this.openSettings(cx);
+        } else if (set) this.setFieldFromText(cx, set[1]!, set[2]!.trim());
+        else if (cmd === "edit" && key) this.editField(cx, key);
+        else if (cmd === "settings") this.openSettings(cx);
         else if (cmd === "open" && key) this.openDetail(cx, key);
         else if (cmd === "send" && key) (dir === "now" ? this.sendNow(cx, key) : this.openSend(cx, key));
         else if (cmd === "move" && key && (dir === "next" || dir === "prev")) this.moveBy(cx, key, dir === "next" ? 1 : -1);
@@ -499,18 +514,18 @@ export default class Jira extends View {
     const config = this.config;
     if (!client || !config || !this.ready()) return;
     const gen = ++this.detailGen;
-    this.overlay = { kind: "detail", key, gen, view: { kind: "loading" }, dev: config.detail.includes("development") ? { kind: "loading" } : null, editing: null, picker: null, pending: null, error: null };
-    for (const input of [this.commentInput, this.descriptionInput, this.labelInput, this.assigneeInput]) input.set_value("");
+    this.overlay = { kind: "detail", key, gen, view: { kind: "loading" }, dev: config.detail.includes("development") ? { kind: "loading" } : null, editing: null, meta: new Map(), fieldError: null, picker: null, pending: null, error: null };
+    for (const input of [this.commentInput, this.descriptionInput, this.labelInput, this.assigneeInput, this.valueInput, this.valueArea]) input.set_value("");
     this.detailFocus.focus();
     cx.notify();
     cx.spawn(async (cx) => {
-      let view: DetailView;
-      try {
-        view = { kind: "ready", card: await client.issue(key, jiraFields(config.detail)) };
-      } catch (e) {
-        view = { kind: "error", message: messageOf(e) };
-      }
-      this.patchDetail(cx, gen, { view });
+      // The edit screen is asked for in parallel; if Jira refuses it, those rows stay read-only.
+      const ids = this.editableIds();
+      const [view, meta] = await Promise.all([
+        client.issue(key, jiraFields(config.detail)).then((card): DetailView => ({ kind: "ready", card }), (e): DetailView => ({ kind: "error", message: messageOf(e) })),
+        ids.length ? client.editMeta(key, ids).catch(() => new Map<string, FieldEditor>()) : new Map<string, FieldEditor>(),
+      ]);
+      this.patchDetail(cx, gen, { view, meta });
       if (view.kind === "ready" && this.detail?.dev) {
         let dev: DevView;
         try {
@@ -748,6 +763,7 @@ export default class Jira extends View {
       case "addLabel": return client.editIssue(key, { update: { labels: [{ add: m.label }] } });
       case "removeLabel": return client.editIssue(key, { update: { labels: [{ remove: m.label }] } });
       case "assign": return client.assign(key, m.accountId);
+      case "setField": return client.editIssue(key, { fields: { [m.field]: m.value } });
     }
   }
 
@@ -759,7 +775,7 @@ export default class Jira extends View {
     if (!d || !client || !config || d.pending) return;
     if (m.kind === "comment" && !textToAdf(m.text)) return;
     const { key, gen } = d;
-    this.patchDetail(cx, gen, { pending: m.kind, error: null });
+    this.patchDetail(cx, gen, { pending: m.kind, error: null, fieldError: null });
     cx.spawn(async (cx) => {
       try {
         await this.write(key, m);
@@ -773,9 +789,9 @@ export default class Jira extends View {
         if (this.detail?.gen !== gen) return;
         if (m.kind === "comment") this.commentInput.set_value("");
         if (m.kind === "addLabel") this.labelInput.set_value("");
-        this.patchDetail(cx, gen, { view: { kind: "ready", card }, pending: null, editing: m.kind === "description" ? null : this.detail.editing, picker: m.kind === "assign" ? null : this.detail.picker });
+        this.patchDetail(cx, gen, { view: { kind: "ready", card }, pending: null, editing: m.kind === "description" || m.kind === "setField" ? null : this.detail.editing, picker: m.kind === "assign" ? null : this.detail.picker });
       } catch (e) {
-        this.patchDetail(cx, gen, { pending: null, error: messageOf(e) });
+        this.patchDetail(cx, gen, m.kind === "setField" ? { pending: null, fieldError: { field: m.field, message: messageOf(e) } } : { pending: null, error: messageOf(e) });
       }
     });
   }
@@ -804,8 +820,57 @@ export default class Jira extends View {
     this.descriptionInput.focus();
   }
 
+  // The detailEditable fields that are rows of the overlay's body and may get an editor of their own.
+  private editableIds = (): string[] => this.config!.detail.filter((id) => this.config!.detailEditable.includes(id) && !OWN_EDITORS.has(id));
+
+  // Open the editor of a field the overlay can edit (a second click closes it): a dropdown for a select, an input for text and number.
+  private editField(cx: Context, id: string) {
+    const d = this.detail;
+    const editor = d?.meta.get(id);
+    if (!d || d.pending || d.view.kind !== "ready" || !editor || (editor.kind !== "select" && editor.kind !== "text" && editor.kind !== "number")) return;
+    if (editingField(d) === id) return this.cancelEdit(cx);
+    const input = editor.kind === "select" ? null : editor.kind === "text" && editor.adf ? this.valueArea : this.valueInput;
+    input?.set_value(renderField(id, d.view.card));
+    this.patchDetail(cx, d.gen, { editing: { field: id }, picker: null, error: null, fieldError: null });
+    input?.focus();
+  }
+
+  // Write what a person chose or typed for a field; a value Jira would never take is shown on the row, without a request.
+  private submitField(cx: Context, id: string, editor: FieldEditor, input: string | string[] | null) {
+    const d = this.detail;
+    if (!d || d.pending) return;
+    let value: unknown;
+    try {
+      value = editValue(editor, input);
+    } catch (e) {
+      this.patchDetail(cx, d.gen, { fieldError: { field: id, message: messageOf(e) } });
+      return;
+    }
+    this.mutate(cx, { kind: "setField", field: id, value });
+  }
+
+  // Enter or Save in the input of the field being edited.
+  private saveField(cx: Context) {
+    const d = this.detail;
+    const id = d && editingField(d);
+    const editor = id ? d.meta.get(id) : undefined;
+    if (!id || !editor || (editor.kind !== "text" && editor.kind !== "number")) return;
+    this.submitField(cx, id, editor, (editor.kind === "text" && editor.adf ? this.valueArea : this.valueInput).value());
+  }
+
+  // The "set FIELD VALUE" command: a select takes an option's name or id ("None" clears), a multi-select a comma-separated list of them.
+  private setFieldFromText(cx: Context, id: string, text: string) {
+    const editor = this.detail?.meta.get(id);
+    if (!editor) return;
+    const idOf = (name: string) => (editor.kind === "select" || editor.kind === "multi" ? editor.options.find((o) => o.value.toLowerCase() === name.toLowerCase())?.id : undefined) ?? name;
+    this.submitField(cx, id, editor,
+      editor.kind === "select" ? (!text || text.toLowerCase() === "none" ? null : idOf(text))
+      : editor.kind === "multi" ? text.split(",").map((n) => n.trim()).filter(Boolean).map(idOf)
+      : text);
+  }
+
   private cancelEdit(cx: Context) {
-    if (this.detail) this.patchDetail(cx, this.detail.gen, { editing: null, picker: null, error: null });
+    if (this.detail) this.patchDetail(cx, this.detail.gen, { editing: null, picker: null, error: null, fieldError: null });
     this.detailFocus.focus();
   }
 
@@ -991,16 +1056,65 @@ export default class Jira extends View {
     return v_flex().child(value).when(!!d.picker, (e) => e.child(this.assigneePicker(card, d, d.picker!)));
   }
 
+  // A dropdown under the value, like the assignee picker: "None", then each option Jira allows, with a check on the current one.
+  private optionPicker(card: Card, d: Detail, id: string, editor: Extract<FieldEditor, { kind: "select" }>): Element {
+    const t = theme();
+    const busy = d.pending !== null;
+    const current = optionIds(card.fields[id])[0] ?? null;
+    const row = (rowId: string, optionId: string | null, name: string) => {
+      const active = optionId === current;
+      return h_flex().id(rowId).gap(8).items_center().px(8).py(4).rounded(4).flex_none()
+        .when(active, (e) => e.bg(t.raised))
+        .when(busy, (e) => e.opacity(0.5))
+        .when(!busy, (e) => e.cursor_pointer().hover((h) => h.bg(t.hover)).on_click((_, cx) => active ? this.cancelEdit(cx) : this.submitField(cx, id, editor, optionId)))
+        .child(div().flex_1().min_w_0().truncate().text_color(optionId ? t.foreground : t.muted).child(name))
+        .when(active, (e) => e.child(div().text_color(t.muted).child("✓")));
+    };
+    return v_flex().id(`field-${id}-list`).gap(2).mt(6).p(6).max_h(180).overflow_y_scroll().rounded(6).bg(t.surface).border_1().border_color(t.border)
+      .child(row(`field-${id}-none`, null, "None"))
+      .children(editor.options.map((o) => row(`field-${id}-${o.id}`, o.id, o.value)));
+  }
+
+  // A custom field Jira lets us edit: a select opens its dropdown, a multi-select is toggle chips, text and number open an input.
+  // A write Jira refuses shows its message under the value.
+  private fieldEditor(card: Card, d: Detail, id: string, text: string, editor: FieldEditor): Element {
+    const t = theme();
+    const busy = d.pending !== null;
+    const failure = d.fieldError?.field === id ? div().mt(4).text_size(12).text_color(t.blocked).child(d.fieldError.message) : null;
+    if (editor.kind === "multi") {
+      const have = new Set(optionIds(card.fields[id]));
+      return v_flex().child(h_flex().gap(4).flex_wrap().when(busy, (e) => e.opacity(0.5))
+        .children(editor.options.map((o) => chip(`field-${id}-${o.id}`, (have.has(o.id) ? "✓ " : "") + o.value, have.has(o.id),
+          (cx) => this.submitField(cx, id, editor, editor.options.filter((x) => have.has(x.id) !== (x.id === o.id)).map((x) => x.id))))))
+        .when(!!failure, (e) => e.child(failure!));
+    }
+    const open = editingField(d) === id;
+    const value = div().id(`field-${id}-edit`).px(6).py(2).ml(-6).rounded(4).self_start()
+      .when(busy, (e) => e.opacity(0.5))
+      .when(!busy, (e) => e.cursor_pointer().hover((h) => h.bg(t.hover)).on_click((_, cx) => this.editField(cx, id)))
+      .child(this.detailValue(id, text));
+    return v_flex().child(value)
+      .when(open && editor.kind === "select", (e) => e.child(this.optionPicker(card, d, id, editor as Extract<FieldEditor, { kind: "select" }>)))
+      .when(open && (editor.kind === "text" || editor.kind === "number"), (e) => e.child(v_flex().gap(8).mt(6)
+        .child(editor.kind === "text" && editor.adf ? this.textArea(this.valueArea, busy)
+          : Input.new(this.valueInput).w_full().px(8).py(3).rounded(4).bg(t.input).border_1().border_color(t.border).text_size(12).text_color(t.foreground).when(busy, (x) => x.opacity(0.5)))
+        .child(h_flex().gap(8).justify_end()
+          .child(this.actionButton(`field-${id}-cancel`, "Cancel", false, busy, (cx) => this.cancelEdit(cx)))
+          .child(this.actionButton(`field-${id}-save`, "Save", true, busy, (cx) => this.saveField(cx))))))
+      .when(!!failure, (e) => e.child(failure!));
+  }
+
   // The scrolling middle: a two-column property grid, then the description and comments, with a rule between sections.
   private detailBody(card: Card, d: Detail): Element {
     const t = theme();
     const fields = this.config!.detail.filter((id) => !HEADER_FIELDS.has(id) && !FOOTER_FIELDS.has(id))
-      .map((id) => ({ id, text: renderField(id, card) || (this.config!.detailShowEmpty.includes(id) ? "None" : "") })).filter((r) => r.text || EDITABLE_FIELDS.has(r.id) || (r.id === "development" && d.dev));
+      .map((id) => ({ id, editor: this.config!.detailEditable.includes(id) && !OWN_EDITORS.has(id) ? d.meta.get(id) : undefined, text: renderField(id, card) }))
+      .map((r) => ({ ...r, text: r.text || (r.editor || this.config!.detailShowEmpty.includes(r.id) ? "None" : "") })).filter((r) => r.text || EDITABLE_FIELDS.has(r.id) || (r.id === "development" && d.dev));
     const props = fields.filter((r) => !LONG_FIELDS.has(r.id));
     const sections = [
       ...(props.length ? [h_flex().flex_wrap().gap_y(18).children(props.map((r) =>
         v_flex().w(r.id === "labels" ? "100%" : "50%").pr(16).gap(6).child(caption(this.label(r.id)))
-          .child(r.id === "labels" ? this.labelsEditor(card, d) : r.id === "assignee" ? this.assigneeEditor(card, d, r.text) : this.detailValue(r.id, r.text))))] : []),
+          .child(r.id === "labels" ? this.labelsEditor(card, d) : r.id === "assignee" ? this.assigneeEditor(card, d, r.text) : r.editor ? this.fieldEditor(card, d, r.id, r.text, r.editor) : this.detailValue(r.id, r.text))))] : []),
       ...fields.filter((r) => LONG_FIELDS.has(r.id)).map((r) => r.id === "comment"
         ? this.commentThread(card, d)
         : r.id === "development"

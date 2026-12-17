@@ -5,6 +5,13 @@ early previews; 0.1.0 will be the first polished one.
 
 ## Unreleased
 
+- Edit custom fields (#22): `detailEditable` in the config lists fields of
+  `detail` that the issue overlay can edit, such as `["customfield_10062"]`.
+  A single select opens a dropdown (with "None" to clear), a multi-select is
+  toggles, and a text or number field opens an input. Jira's edit screen decides
+  what can be edited; other fields stay read-only, and a refused write shows
+  Jira's message on the field's row. `jira.edit:FIELD` and `jira.set:FIELD:VALUE`
+  do the same from a script. It defaults to none, so nothing changes until you set it.
 ## [0.0.4] - 2026-12-16
 
 - Show empty fields (#17): `detailShowEmpty` in the config lists field ids
