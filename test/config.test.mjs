@@ -114,3 +114,20 @@ describe('parseConfig detailShowEmpty', () => {
     assert.throws(() => parse(['']), /detailShowEmpty/);
   });
 });
+
+describe('parseConfig detailEditable', () => {
+  const parse = (v) => config.parseConfig(JSON.stringify({ detailEditable: v }), 'c.json').detailEditable;
+  it('defaults to empty', () => assert.deepEqual(config.parseConfig('{}', 'c.json').detailEditable, []));
+  it('accepts field ids and round-trips through the serializer', () => {
+    assert.deepEqual(parse(['customfield_10062']), ['customfield_10062']);
+    const c = config.parseConfig(JSON.stringify({ detailEditable: ['a'] }), 'c.json');
+    assert.deepEqual(JSON.parse(config.serializeConfig(c)).detailEditable, ['a']);
+  });
+  it('rejects non-arrays and empty ids', () => {
+    assert.throws(() => parse('x'), /detailEditable/);
+    assert.throws(() => parse(['']), /detailEditable/);
+  });
+  it('is listed among the expected keys', () => {
+    assert.throws(() => config.parseConfig('{"nope":1}', 'c.json'), /detailEditable/);
+  });
+});
