@@ -2,7 +2,7 @@
 // renderer. Ids not in the table (e.g. "customfield_10016") request that Jira
 // field and render generically.
 
-import type { Adf, Card, DevSummary } from "./jira";
+import type { Adf, Card, DevSummary, FieldEditor } from "./jira";
 
 interface FieldDef {
   jiraField: string;
@@ -18,6 +18,7 @@ export function renderGeneric(value: unknown): string {
   if (Array.isArray(value)) return value.map(renderGeneric).filter(Boolean).join(", ");
   if (typeof value === "object") {
     const o = value as Record<string, unknown>;
+    if (o.type === "doc") return adfText(o); // a multi-line text field
     for (const k of ["displayName", "name", "value"]) if (typeof o[k] === "string") return o[k] as string;
   }
   return "";
@@ -66,6 +67,30 @@ export function textToAdf(text: string): Adf | null {
       content: p.split("\n").flatMap((line, i) => [...(i ? [{ type: "hardBreak" as const }] : []), ...(line ? [{ type: "text" as const, text: line }] : [])]),
     })),
   };
+}
+
+// What a person entered for a field, as the value Jira's edit endpoint takes. A select takes an option id (null: none),
+// a multi-select its option ids, text and number the typed text. Empty text is null, which clears the field.
+// Throws an Error with a message for the person when the input can't be a value.
+export function editValue(editor: FieldEditor, input: string | string[] | null): unknown {
+  const known = (id: string) => {
+    if (editor.kind === "text" || editor.kind === "number" || !editor.options.some((o) => o.id === id)) throw new Error(`"${id}" isn't one of this field's options.`);
+    return { id };
+  };
+  switch (editor.kind) {
+    case "select": return input === null || input === "" ? null : known(String(input));
+    case "multi": return (Array.isArray(input) ? input : []).map(known);
+    case "text": {
+      const text = String(input ?? "");
+      return editor.adf ? textToAdf(text) : text.trim() || null;
+    }
+    case "number": {
+      const text = String(input ?? "").trim();
+      if (!text) return null;
+      if (!/^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(text)) throw new Error(`"${text}" isn't a number.`);
+      return Number(text);
+    }
+  }
 }
 
 // "2026-12-14T09:30:00.000+0000" to "2026-12-14 09:30"; anything else as given.

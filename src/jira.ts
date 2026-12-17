@@ -79,6 +79,18 @@ export interface IssueEdit {
   update?: Record<string, unknown[]>;
 }
 
+// One choice of a select or multi-select field.
+export interface Option {
+  id: string;
+  value: string;
+}
+// How the overlay edits a field, chosen from its editmeta schema; a field with no editor is read-only.
+export type FieldEditor =
+  | { kind: "select"; options: Option[] } // one option, or none
+  | { kind: "multi"; options: Option[] } // any number of options
+  | { kind: "text"; adf: boolean } // adf: Jira wants an Atlassian document (a multi-line text field), not a string
+  | { kind: "number" };
+
 export class JiraError extends Error {}
 
 const count = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
@@ -109,6 +121,24 @@ export function parseDevDetail(json: unknown): DevDetail {
     }
   }
   return out;
+}
+
+// The editors for those of `ids` that Jira's editmeta response lists with a schema we can edit; the rest stay out of the map.
+export function parseEditMeta(json: unknown, ids: readonly string[]): Map<string, FieldEditor> {
+  const fields = obj(obj(json).fields);
+  const editors = new Map<string, FieldEditor>();
+  for (const id of ids) {
+    if (!Object.hasOwn(fields, id)) continue;
+    const f = obj(fields[id]);
+    if (Array.isArray(f.operations) && !f.operations.includes("set")) continue;
+    const schema = obj(f.schema);
+    const options = (Array.isArray(f.allowedValues) ? f.allowedValues : []).map((v: unknown) => ({ id: str(obj(v).id), value: str(obj(v).value) })).filter((o) => o.id && o.value);
+    if (schema.type === "option") editors.set(id, { kind: "select", options });
+    else if (schema.type === "array" && schema.items === "option") editors.set(id, { kind: "multi", options });
+    else if (schema.type === "string") editors.set(id, { kind: "text", adf: str(schema.custom).endsWith(":textarea") });
+    else if (schema.type === "number") editors.set(id, { kind: "number" });
+  }
+  return editors;
 }
 
 type Json = any; // eslint-disable-line -- Jira's bodies are validated by the fields we read
@@ -244,6 +274,11 @@ export class JiraClient {
 
   async addComment(key: string, body: Adf): Promise<void> {
     await this.request("POST", `/rest/api/3/issue/${encodeURIComponent(key)}/comment`, {}, { body });
+  }
+
+  // How each of `ids` can be edited on this issue; fields missing from the edit screen (or not editable by the user) are absent.
+  async editMeta(key: string, ids: readonly string[]): Promise<Map<string, FieldEditor>> {
+    return parseEditMeta(await this.request("GET", `/rest/api/3/issue/${encodeURIComponent(key)}/editmeta`), ids);
   }
 
   // Jira answers 204 with no body.
