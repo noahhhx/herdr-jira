@@ -7,7 +7,7 @@
   "scripts": {
     "build": "node build.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "node --test test/*.test.mjs",
+    "test": "node --test test/*.test.mjs test/*.test.js",
     "fake": "node test/fake-jira.mjs",
     "spec:pull": "scripts/spec-pull"
   },
@@ -15,6 +15,7 @@
     "ajv": "8.20.0",
     "ajv-formats": "3.0.1",
     "esbuild": "0.28.2",
+    "fast-check": "5.0.1",
     "typescript": "7.0.2"
   }
 }
