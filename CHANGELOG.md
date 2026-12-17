@@ -12,6 +12,7 @@ early previews; 0.1.0 will be the first polished one.
   what can be edited; other fields stay read-only, and a refused write shows
   Jira's message on the field's row. `jira.edit:FIELD` and `jira.set:FIELD:VALUE`
   do the same from a script. It defaults to none, so nothing changes until you set it.
+
 ## [0.0.4] - 2026-12-16
 
 - Show empty fields (#17): `detailShowEmpty` in the config lists field ids
