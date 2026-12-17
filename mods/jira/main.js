@@ -11,6 +11,7 @@ function renderGeneric(value) {
   if (Array.isArray(value)) return value.map(renderGeneric).filter(Boolean).join(", ");
   if (typeof value === "object") {
     const o = value;
+    if (o.type === "doc") return adfText(o);
     for (const k of ["displayName", "name", "value"]) if (typeof o[k] === "string") return o[k];
   }
   return "";
@@ -532,6 +533,22 @@ function parseDevDetail(json) {
   }
   return out;
 }
+function parseEditMeta(json, ids) {
+  const fields = obj(obj(json).fields);
+  const editors = /* @__PURE__ */ new Map();
+  for (const id of ids) {
+    if (!Object.hasOwn(fields, id)) continue;
+    const f = obj(fields[id]);
+    if (Array.isArray(f.operations) && !f.operations.includes("set")) continue;
+    const schema = obj(f.schema);
+    const options = (Array.isArray(f.allowedValues) ? f.allowedValues : []).map((v) => ({ id: str(obj(v).id), value: str(obj(v).value) })).filter((o) => o.id && o.value);
+    if (schema.type === "option") editors.set(id, { kind: "select", options });
+    else if (schema.type === "array" && schema.items === "option") editors.set(id, { kind: "multi", options });
+    else if (schema.type === "string") editors.set(id, { kind: "text", adf: str(schema.custom).endsWith(":textarea") });
+    else if (schema.type === "number") editors.set(id, { kind: "number" });
+  }
+  return editors;
+}
 var PAGE = 100;
 var JiraClient = class {
   constructor(creds) {
@@ -648,6 +665,10 @@ var JiraClient = class {
   }
   async addComment(key, body) {
     await this.request("POST", `/rest/api/3/issue/${encodeURIComponent(key)}/comment`, {}, { body });
+  }
+  // How each of `ids` can be edited on this issue; fields missing from the edit screen (or not editable by the user) are absent.
+  async editMeta(key, ids) {
+    return parseEditMeta(await this.request("GET", `/rest/api/3/issue/${encodeURIComponent(key)}/editmeta`), ids);
   }
   // Jira answers 204 with no body.
   async editIssue(key, edit) {
