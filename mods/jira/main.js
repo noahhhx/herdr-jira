@@ -17,11 +17,12 @@ function renderGeneric(value) {
   return "";
 }
 var attr = (n, k) => typeof n.attrs?.[k] === "string" ? n.attrs[k] : "";
-var blocks = (nodes, sep) => (nodes ?? []).map(adfText).filter(Boolean).join(sep);
+var nodes = (v) => Array.isArray(v) ? v.filter((n) => typeof n === "object" && n !== null) : [];
+var blocks = (list, sep) => nodes(list).map(adfText).filter(Boolean).join(sep);
 function adfText(n) {
   switch (n.type) {
     case "text":
-      return n.text ?? "";
+      return typeof n.text === "string" ? n.text : "";
     case "hardBreak":
       return "\n";
     case "mention":
@@ -32,7 +33,7 @@ function adfText(n) {
       return attr(n, "url");
     case "bulletList":
     case "orderedList":
-      return (n.content ?? []).map((li, i) => (n.type === "orderedList" ? `${i + 1}. ` : "\u2022 ") + blocks(li.content, "\n").replaceAll("\n", "\n  ")).join("\n");
+      return nodes(n.content).map((li, i) => (n.type === "orderedList" ? `${i + 1}. ` : "\u2022 ") + blocks(li.content, "\n").replaceAll("\n", "\n  ")).join("\n");
     case "doc":
     case "blockquote":
     case "panel":
