@@ -15,6 +15,7 @@ const T = {
   statuses: `${A}/status`,
   search: `${A}/search/jql`,
   issue: `${A}/issue/{issueIdOrKey}`,
+  editmeta: `${A}/issue/{issueIdOrKey}/editmeta`,
   transitions: `${A}/issue/{issueIdOrKey}/transitions`,
   comment: `${A}/issue/{issueIdOrKey}/comment`,
   assignable: `${A}/user/assignable/search`,
@@ -181,6 +182,14 @@ describe('jira contract', { skip: Boolean(target.skip) }, () => {
     assert.equal(cm.total, cm.comments.length);
   });
 
+  it('GET editmeta lists the editable fields with a schema', async () => {
+    const { body: found } = await call('GET', T.search, { query: { jql: jqlAll(), fields: 'key', maxResults: '1' }, expect: 200 });
+    if (!found.issues.length) return;
+    const { body } = await call('GET', T.editmeta, { path: `${issuePath(found.issues[0].key)}/editmeta`, expect: 200 });
+    for (const f of Object.values(body.fields)) assert.ok(f.schema.type && f.key && f.name);
+    await call('GET', T.editmeta, { path: `${issuePath(`${target.project}-999999`)}/editmeta`, expect: 404 });
+  });
+
   it('unknown issue is 404', async () => {
     await call('GET', T.issue, { path: issuePath(`${target.project}-999999`), expect: 404 });
   });
@@ -279,6 +288,78 @@ describe('jira contract', { skip: Boolean(target.skip) }, () => {
 
     it('agile endpoints without credentials are 401', async () => {
       await call('GET', T.boards, { auth: null, expect: 401 });
+    });
+  });
+
+  describe('custom fields (fake only)', { skip: fakeOnly }, () => {
+    const path = issuePath('DEMO-2');
+    const put = (fields, expect = 204) => call('PUT', T.issue, { path, body: { fields }, expect });
+    const get = async (...ids) => (await call('GET', T.issue, { path, query: { fields: ids.join(',') }, expect: 200 })).body.fields;
+    const meta = async () => (await call('GET', T.editmeta, { path: `${path}/editmeta`, expect: 200 })).body.fields;
+    const SELECT = 'customfield_10062', MULTI = 'customfield_10063', TEXT = 'customfield_10064', AREA = 'customfield_10065', NUMBER = 'customfield_10066', READONLY = 'customfield_10067';
+
+    it('editmeta describes each custom field and omits the one not on the edit screen', async () => {
+      const f = await meta();
+      assert.deepEqual(f[SELECT].schema.type, 'option');
+      assert.deepEqual(f[SELECT].allowedValues.map((o) => [o.id, o.value]), [['10100', 'Yes'], ['10101', 'No']]);
+      assert.deepEqual([f[MULTI].schema.type, f[MULTI].schema.items], ['array', 'option']);
+      assert.equal(f[MULTI].allowedValues.length, 3);
+      assert.equal(f[TEXT].schema.type, 'string');
+      assert.match(f[AREA].schema.custom, /:textarea$/);
+      assert.equal(f[NUMBER].schema.type, 'number');
+      assert.equal(READONLY in f, false);
+      assert.equal((await get(READONLY))[READONLY], 'REF-102'); // still on the issue, just read-only
+    });
+
+    it('a single select is set by option id, read back, and cleared with null', async () => {
+      assert.deepEqual(validateRequest('PUT', T.issue, { fields: { [SELECT]: { id: '10100' } } }), []);
+      assert.equal((await get(SELECT))[SELECT].value, 'No');
+      await put({ [SELECT]: { id: '10100' } });
+      const set = (await get(SELECT))[SELECT];
+      assert.deepEqual([set.id, set.value], ['10100', 'Yes']);
+      await put({ [SELECT]: null });
+      assert.equal((await get(SELECT))[SELECT], null);
+    });
+
+    it('a multi-select is set to a list of option ids and cleared with null', async () => {
+      await put({ [MULTI]: [{ id: '10112' }, { id: '10110' }] });
+      assert.deepEqual((await get(MULTI))[MULTI].map((o) => o.value), ['Windows', 'Linux']);
+      await put({ [MULTI]: [] });
+      assert.deepEqual((await get(MULTI))[MULTI], []);
+      await put({ [MULTI]: [{ id: '10111' }] });
+      await put({ [MULTI]: null });
+      assert.deepEqual((await get(MULTI))[MULTI], []);
+    });
+
+    it('text, multi-line text and number are set and cleared', async () => {
+      await put({ [TEXT]: 'Initech', [NUMBER]: 8.5, [AREA]: doc('first') });
+      const f = await get(TEXT, NUMBER, AREA);
+      assert.equal(f[TEXT], 'Initech');
+      assert.equal(f[NUMBER], 8.5);
+      assert.deepEqual(f[AREA], doc('first'));
+      await put({ [TEXT]: null, [NUMBER]: null, [AREA]: null });
+      assert.deepEqual(await get(TEXT, NUMBER, AREA), { [TEXT]: null, [NUMBER]: null, [AREA]: null });
+    });
+
+    it('rejects an unknown option, a wrong type, and a field off the edit screen with the message under the field id, changing nothing', async () => {
+      const reject = async (fields, id, pattern) => {
+        const r = await put(fields, 400);
+        assert.match(r.body.errors[id], pattern);
+      };
+      await reject({ [SELECT]: { id: '99999' } }, SELECT, /not valid/);
+      await reject({ [SELECT]: 'Yes' }, SELECT, /Could not find valid/);
+      await reject({ [MULTI]: { id: '10110' } }, MULTI, /array/);
+      await reject({ [MULTI]: [{ id: '10110' }, { id: 'zz' }] }, MULTI, /not valid/);
+      await reject({ [TEXT]: 5 }, TEXT, /string/);
+      await reject({ [AREA]: 'plain' }, AREA, /Atlassian Document/);
+      await reject({ [NUMBER]: '5' }, NUMBER, /number/);
+      await reject({ [READONLY]: 'x' }, READONLY, /cannot be set/);
+      await reject({ customfield_99999: 'x' }, 'customfield_99999', /cannot be set/);
+      await reject({ [TEXT]: 'changed', [NUMBER]: 'bad' }, NUMBER, /number/);
+      const f = await get(SELECT, TEXT, NUMBER);
+      assert.equal(f[SELECT].value, 'No');
+      assert.equal(f[TEXT], null);
+      assert.equal(f[NUMBER], null);
     });
   });
 
