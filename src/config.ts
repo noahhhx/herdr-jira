@@ -130,15 +130,15 @@ function parseColors(raw: unknown, source: string): ColorsConfig {
   if (badCat) throw new ConfigError(`${source}: unknown key "colors.categories.${badCat}" (expected new, indeterminate, done)`);
   const categories = { ...d.categories };
   for (const k of Object.keys(cats) as (keyof ColorsConfig["categories"])[]) categories[k] = parseColor(cats[k], `colors.categories.${k}`, source);
-  const statuses: Record<string, ColorSpec> = {};
+  const statuses: [string, ColorSpec][] = [];
   const seen = new Map<string, string>();
   for (const [name, v] of Object.entries(objectOf("statuses"))) {
     const first = seen.get(name.toLowerCase());
     if (first !== undefined) throw new ConfigError(`${source}: "colors.statuses.${first}" and "colors.statuses.${name}" name the same status (names are case-insensitive)`);
     seen.set(name.toLowerCase(), name);
-    statuses[name] = parseColor(v, `colors.statuses.${name}`, source);
+    statuses.push([name, parseColor(v, `colors.statuses.${name}`, source)]);
   }
-  return { categories, statuses };
+  return { categories, statuses: Object.fromEntries(statuses) }; // fromEntries keeps a status named "__proto__" as an own key
 }
 
 // The spec for a status: a per-name entry (case-insensitive) beats its category's; an unknown category counts as "new".

@@ -446,15 +446,15 @@ function parseColors(raw, source) {
   if (badCat) throw new ConfigError(`${source}: unknown key "colors.categories.${badCat}" (expected new, indeterminate, done)`);
   const categories = { ...d.categories };
   for (const k of Object.keys(cats)) categories[k] = parseColor(cats[k], `colors.categories.${k}`, source);
-  const statuses = {};
+  const statuses = [];
   const seen = /* @__PURE__ */ new Map();
   for (const [name, v] of Object.entries(objectOf("statuses"))) {
     const first = seen.get(name.toLowerCase());
     if (first !== void 0) throw new ConfigError(`${source}: "colors.statuses.${first}" and "colors.statuses.${name}" name the same status (names are case-insensitive)`);
     seen.set(name.toLowerCase(), name);
-    statuses[name] = parseColor(v, `colors.statuses.${name}`, source);
+    statuses.push([name, parseColor(v, `colors.statuses.${name}`, source)]);
   }
-  return { categories, statuses };
+  return { categories, statuses: Object.fromEntries(statuses) };
 }
 function pickColorSpec(colors, name, category) {
   const lc = name.toLowerCase();
