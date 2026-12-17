@@ -16,6 +16,7 @@ const SPECS = [
       ['get', '/rest/api/3/issue/{issueIdOrKey}/comment'],
       ['post', '/rest/api/3/issue/{issueIdOrKey}/comment'],
       ['put', '/rest/api/3/issue/{issueIdOrKey}'],
+      ['get', '/rest/api/3/issue/{issueIdOrKey}/editmeta'],
       ['get', '/rest/api/3/user/assignable/search'],
       ['put', '/rest/api/3/issue/{issueIdOrKey}/assignee'],
     ],
