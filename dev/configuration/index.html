@@ -594,6 +594,10 @@ yourself. Every key is optional, and these are the defaults:</p>
 <td>Field ids whose rows in the issue overlay show even when empty, as "None". Others are skipped when empty. Defaults to none. Set it in the config file; the settings panel keeps it.</td>
 </tr>
 <tr>
+<td><code>detailEditable</code></td>
+<td>Field ids from <code>detail</code> that the overlay lets you edit, such as <code>["customfield_10062"]</code>. Jira's edit screen decides how: a single select (or radio) opens a dropdown with the allowed values and "None"; a multi-select (or checkboxes) is a row of toggles; a text, multi-line text or number field opens an input. A field Jira doesn't offer for editing on that issue, or of another type, stays read-only. Listed fields show even when empty, as "None". Defaults to none. Set it in the config file; the settings panel keeps it.</td>
+</tr>
+<tr>
 <td><code>detailWidth</code></td>
 <td>The issue overlay's width, in percent of the pane, from 30 to 100. The overlay grows and shrinks with the pane. Set it in the config file; the settings panel keeps it.</td>
 </tr>

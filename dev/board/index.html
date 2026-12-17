@@ -547,6 +547,12 @@ remove it; at least one stays selected. The board shows their cards together.</p
 <p>In the overlay you can add or remove labels, edit the description, and add a
 comment. Click the assignee to search the people Jira lets you assign, pick
 one, or pick <strong>Unassigned</strong>. Esc closes the picker first.</p>
+<p>Fields listed in <a href="../configuration/"><code>detailEditable</code></a> are editable too. Click a
+single select's value to open a dropdown of its options and <strong>None</strong>; click a
+multi-select's toggles to add or remove options; click a text or number
+value to open an input, and press Enter or <strong>Save</strong>. A field Jira doesn't offer
+for editing stays read-only, and if Jira refuses a change, its message shows
+under the field.</p>
 <p>You can select text in the description and comments with the mouse and copy
 it.</p>
 <p>Press Esc, click <code>✕</code>, or click outside the overlay to close it. <strong>Open in Jira</strong>
@@ -578,6 +584,14 @@ press <strong>Clear</strong> to show them all again. While a filter is on, each 
 <tr>
 <td><code>jira.open:KEY</code></td>
 <td>Opens the issue overlay.</td>
+</tr>
+<tr>
+<td><code>jira.edit:FIELD</code></td>
+<td>In the open issue overlay, opens the editor of a field listed in <code>detailEditable</code> (again to close it).</td>
+</tr>
+<tr>
+<td><code>jira.set:FIELD:VALUE</code></td>
+<td>In the open issue overlay, sets a field listed in <code>detailEditable</code>. A select takes an option's name or id, and <code>None</code> clears it; a multi-select takes a comma-separated list; text and number take the text.</td>
 </tr>
 <tr>
 <td><code>jira.send:KEY</code></td>

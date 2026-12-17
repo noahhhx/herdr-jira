@@ -624,6 +624,15 @@
 <p>Versions follow <a href="https://semver.org">Semantic Versioning</a>. 0.0.x releases are
 early previews; 0.1.0 will be the first polished one.</p>
 <h2 id="unreleased">Unreleased</h2>
+<ul>
+<li>Edit custom fields (#22): <code>detailEditable</code> in the config lists fields of
+  <code>detail</code> that the issue overlay can edit, such as <code>["customfield_10062"]</code>.
+  A single select opens a dropdown (with "None" to clear), a multi-select is
+  toggles, and a text or number field opens an input. Jira's edit screen decides
+  what can be edited; other fields stay read-only, and a refused write shows
+  Jira's message on the field's row. <code>jira.edit:FIELD</code> and <code>jira.set:FIELD:VALUE</code>
+  do the same from a script. It defaults to none, so nothing changes until you set it.</li>
+</ul>
 <h2 id="004-2026-12-16"><a href="https://github.com/noahhhx/herdr-jira/releases/tag/v0.0.4">0.0.4</a> - 2026-12-16</h2>
 <ul>
 <li>Show empty fields (#17): <code>detailShowEmpty</code> in the config lists field ids
