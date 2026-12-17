@@ -43,7 +43,13 @@ if ((fake)); then
   jq -n '{site: "http://127.0.0.1:8737", email: "fake@example.com", token: "fake-token", project: "DEMO"}' >"$dest/dev-credentials.json"
   chmod 600 "$dest/dev-credentials.json"
   # HERDR_JIRA_DEV_CONFIG='{"card": [...]}' adds config keys (card, detail, ...) to dev.json.
-  jq -n --arg c "$dest/dev-credentials.json" --argjson extra "${HERDR_JIRA_DEV_CONFIG:-{\}}" '{credentials: $c} + $extra' >"$dest/dev.json"
+  # The fake's custom fields (test/fixtures/seed.json) are on the overlay, editable except "Internal ref", which Jira keeps off its edit screen.
+  jq -n --arg c "$dest/dev-credentials.json" --argjson extra "${HERDR_JIRA_DEV_CONFIG:-{\}}" '{
+    credentials: $c,
+    detail: ["summary", "status", "assignee", "reporter", "priority", "issuetype", "labels", "created", "updated", "customfield_10062", "customfield_10063", "customfield_10064", "customfield_10065", "customfield_10066", "customfield_10067", "description", "comment"],
+    detailEditable: ["customfield_10062", "customfield_10063", "customfield_10064", "customfield_10065", "customfield_10066", "customfield_10067"],
+    names: {customfield_10062: "Document Update", customfield_10063: "Platforms", customfield_10064: "Customer", customfield_10065: "Rollout plan", customfield_10066: "Effort", customfield_10067: "Internal ref"}
+  } + $extra' >"$dest/dev.json"
   echo "fake: mod reads dev.json -> 127.0.0.1:8737 (run: npm run fake)"
 else
   rm -f "$dest/dev.json" "$dest/dev-credentials.json"

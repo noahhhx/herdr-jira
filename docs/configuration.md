@@ -40,6 +40,7 @@ yourself. Every key is optional, and these are the defaults:
 | `card` | The fields on each card, in order. |
 | `detail` | The fields in the issue overlay, in order. The key and summary always head the overlay, and empty values are skipped. |
 | `detailShowEmpty` | Field ids whose rows in the issue overlay show even when empty, as "None". Others are skipped when empty. Defaults to none. Set it in the config file; the settings panel keeps it. |
+| `detailEditable` | Field ids from `detail` that the overlay lets you edit, such as `["customfield_10062"]`. Jira's edit screen decides how: a single select (or radio) opens a dropdown with the allowed values and "None"; a multi-select (or checkboxes) is a row of toggles; a text, multi-line text or number field opens an input. A field Jira doesn't offer for editing on that issue, or of another type, stays read-only. Listed fields show even when empty, as "None". Defaults to none. Set it in the config file; the settings panel keeps it. |
 | `detailWidth` | The issue overlay's width, in percent of the pane, from 30 to 100. The overlay grows and shrinks with the pane. Set it in the config file; the settings panel keeps it. |
 | `filters` | The fields you can filter by, in order. May be empty. |
 | `names` | A display name per field id, such as `{"customfield_10062": "Document Update"}`. It labels the field in the issue overlay, on filters, in the settings panel, and in the agent's first message. Set it in the config file; the settings panel keeps it. |

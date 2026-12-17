@@ -56,6 +56,28 @@ function textToAdf(text2) {
     }))
   };
 }
+function editValue(editor, input) {
+  const known = (id) => {
+    if (editor.kind === "text" || editor.kind === "number" || !editor.options.some((o) => o.id === id)) throw new Error(`"${id}" isn't one of this field's options.`);
+    return { id };
+  };
+  switch (editor.kind) {
+    case "select":
+      return input === null || input === "" ? null : known(String(input));
+    case "multi":
+      return (Array.isArray(input) ? input : []).map(known);
+    case "text": {
+      const text2 = String(input ?? "");
+      return editor.adf ? textToAdf(text2) : text2.trim() || null;
+    }
+    case "number": {
+      const text2 = String(input ?? "").trim();
+      if (!text2) return null;
+      if (!/^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(text2)) throw new Error(`"${text2}" isn't a number.`);
+      return Number(text2);
+    }
+  }
+}
 var renderDate = (v) => {
   const s = renderGeneric(v);
   return /^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(s) ? s.slice(0, 10) + " " + s.slice(11, 16) : s;
@@ -787,6 +809,7 @@ var FOOTER_FIELDS = /* @__PURE__ */ new Set(["created", "updated"]);
 var PERSON_FIELDS = /* @__PURE__ */ new Set(["assignee", "reporter"]);
 var LONG_FIELDS = /* @__PURE__ */ new Set(["description", "comment", "development"]);
 var EDITABLE_FIELDS = /* @__PURE__ */ new Set(["labels", "description", "comment"]);
+var OWN_EDITORS = /* @__PURE__ */ new Set([...EDITABLE_FIELDS, ...HEADER_FIELDS2, ...FOOTER_FIELDS, ...PERSON_FIELDS, "development"]);
 var PRIORITY_TONE = { Highest: "blocked", High: "blocked", Medium: "working", Low: "accent", Lowest: "accent" };
 var tint = (c, alpha) => `${c.slice(0, 7)}${Math.round(alpha * 255).toString(16).padStart(2, "0")}`;
 var initials = (name) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("");
@@ -814,6 +837,8 @@ var statusColor = (status) => {
 };
 var focusAgent = (a) => run("agent.focus", { terminal: a.address });
 var labelsOf = (card) => Array.isArray(card.fields.labels) ? card.fields.labels.filter((l) => typeof l === "string") : [];
+var editingField = (d) => typeof d.editing === "object" && d.editing ? d.editing.field : null;
+var optionIds = (v) => (Array.isArray(v) ? v : [v]).flatMap((o) => typeof o === "object" && o !== null && typeof o.id === "string" ? [o.id] : []);
 var messageOf = (e) => e instanceof Error ? e.message : String(e);
 var chip = (id, label2, active, onClick) => {
   const t = theme();
@@ -887,6 +912,9 @@ var Jira = class extends View {
   // the overlay's retained text state: created in init, never in render
   descriptionInput;
   labelInput;
+  valueInput;
+  // the editor of a text or number field (a multi-line text field uses valueArea)
+  valueArea;
   assigneeInput;
   // the assignee picker's search box
   pickerGen = 0;
@@ -923,6 +951,9 @@ var Jira = class extends View {
     this.extraInput = TextareaState.new({ placeholder: "Anything the agent should know or do beyond the issue\u2026", rows: 3 });
     this.commentInput = TextareaState.new({ placeholder: "Add a comment\u2026", rows: 3 });
     this.descriptionInput = TextareaState.new({ placeholder: "Describe the issue\u2026", rows: 8 });
+    this.valueInput = InputState.new({ placeholder: "" });
+    this.valueInput.on("submit", (_, cx2) => this.saveField(cx2));
+    this.valueArea = TextareaState.new({ placeholder: "", rows: 5 });
     this.labelInput = InputState.new({ placeholder: "add label" });
     this.labelInput.on("submit", (_, cx2) => this.addLabel(cx2));
     this.assigneeInput = InputState.new({ placeholder: "Search people (Enter asks Jira)" });
@@ -945,6 +976,7 @@ var Jira = class extends View {
         const raw = await nextCommand();
         const [cmd, key, dir] = raw.split(/[\s:]+/);
         const toggle = /^filter[\s:]+([^\s:]+)[\s:]+(.+)$/.exec(raw);
+        const set = /^set[\s:]+([^\s:]+)[\s:]+(.*)$/.exec(raw);
         if (cmd === "reload") this.reload(cx2);
         else if (cmd === "update") this.runUpdate(cx2);
         else if (toggle) this.toggleFilter(cx2, toggle[1], toggle[2]);
@@ -952,7 +984,9 @@ var Jira = class extends View {
         else if (cmd === "sprint" && key) {
           const sp = this.ready()?.sprints.find((p) => p.id === Number(key));
           if (sp) this.toggleSprint(cx2, sp);
-        } else if (cmd === "settings") this.openSettings(cx2);
+        } else if (set) this.setFieldFromText(cx2, set[1], set[2].trim());
+        else if (cmd === "edit" && key) this.editField(cx2, key);
+        else if (cmd === "settings") this.openSettings(cx2);
         else if (cmd === "open" && key) this.openDetail(cx2, key);
         else if (cmd === "send" && key) dir === "now" ? this.sendNow(cx2, key) : this.openSend(cx2, key);
         else if (cmd === "move" && key && (dir === "next" || dir === "prev")) this.moveBy(cx2, key, dir === "next" ? 1 : -1);
@@ -1167,18 +1201,17 @@ var Jira = class extends View {
     const config = this.config;
     if (!client || !config || !this.ready()) return;
     const gen = ++this.detailGen;
-    this.overlay = { kind: "detail", key, gen, view: { kind: "loading" }, dev: config.detail.includes("development") ? { kind: "loading" } : null, editing: null, picker: null, pending: null, error: null };
-    for (const input of [this.commentInput, this.descriptionInput, this.labelInput, this.assigneeInput]) input.set_value("");
+    this.overlay = { kind: "detail", key, gen, view: { kind: "loading" }, dev: config.detail.includes("development") ? { kind: "loading" } : null, editing: null, meta: /* @__PURE__ */ new Map(), fieldError: null, picker: null, pending: null, error: null };
+    for (const input of [this.commentInput, this.descriptionInput, this.labelInput, this.assigneeInput, this.valueInput, this.valueArea]) input.set_value("");
     this.detailFocus.focus();
     cx.notify();
     cx.spawn(async (cx2) => {
-      let view;
-      try {
-        view = { kind: "ready", card: await client.issue(key, jiraFields(config.detail)) };
-      } catch (e) {
-        view = { kind: "error", message: messageOf(e) };
-      }
-      this.patchDetail(cx2, gen, { view });
+      const ids = this.editableIds();
+      const [view, meta] = await Promise.all([
+        client.issue(key, jiraFields(config.detail)).then((card) => ({ kind: "ready", card }), (e) => ({ kind: "error", message: messageOf(e) })),
+        ids.length ? client.editMeta(key, ids).catch(() => /* @__PURE__ */ new Map()) : /* @__PURE__ */ new Map()
+      ]);
+      this.patchDetail(cx2, gen, { view, meta });
       if (view.kind === "ready" && this.detail?.dev) {
         let dev;
         try {
@@ -1396,6 +1429,8 @@ var Jira = class extends View {
         return client.editIssue(key, { update: { labels: [{ remove: m.label }] } });
       case "assign":
         return client.assign(key, m.accountId);
+      case "setField":
+        return client.editIssue(key, { fields: { [m.field]: m.value } });
     }
   }
   // Write to Jira, then show the result: refetch the issue for the overlay and the board's cards for their labels.
@@ -1406,7 +1441,7 @@ var Jira = class extends View {
     if (!d || !client || !config || d.pending) return;
     if (m.kind === "comment" && !textToAdf(m.text)) return;
     const { key, gen } = d;
-    this.patchDetail(cx, gen, { pending: m.kind, error: null });
+    this.patchDetail(cx, gen, { pending: m.kind, error: null, fieldError: null });
     cx.spawn(async (cx2) => {
       try {
         await this.write(key, m);
@@ -1420,9 +1455,9 @@ var Jira = class extends View {
         if (this.detail?.gen !== gen) return;
         if (m.kind === "comment") this.commentInput.set_value("");
         if (m.kind === "addLabel") this.labelInput.set_value("");
-        this.patchDetail(cx2, gen, { view: { kind: "ready", card }, pending: null, editing: m.kind === "description" ? null : this.detail.editing, picker: m.kind === "assign" ? null : this.detail.picker });
+        this.patchDetail(cx2, gen, { view: { kind: "ready", card }, pending: null, editing: m.kind === "description" || m.kind === "setField" ? null : this.detail.editing, picker: m.kind === "assign" ? null : this.detail.picker });
       } catch (e) {
-        this.patchDetail(cx2, gen, { pending: null, error: messageOf(e) });
+        this.patchDetail(cx2, gen, m.kind === "setField" ? { pending: null, fieldError: { field: m.field, message: messageOf(e) } } : { pending: null, error: messageOf(e) });
       }
     });
   }
@@ -1448,8 +1483,54 @@ var Jira = class extends View {
     this.patchDetail(cx, this.detail.gen, { editing: "description", error: null });
     this.descriptionInput.focus();
   }
+  // The detailEditable fields that are rows of the overlay's body and may get an editor of their own.
+  editableIds = () => this.config.detail.filter((id) => this.config.detailEditable.includes(id) && !OWN_EDITORS.has(id));
+  // Open the editor of a field the overlay can edit (a second click closes it): a dropdown for a select, an input for text and number.
+  editField(cx, id) {
+    const d = this.detail;
+    const editor = d?.meta.get(id);
+    if (!d || d.pending || d.view.kind !== "ready" || !editor || editor.kind !== "select" && editor.kind !== "text" && editor.kind !== "number") return;
+    if (editingField(d) === id) return this.cancelEdit(cx);
+    const input = editor.kind === "select" ? null : editor.kind === "text" && editor.adf ? this.valueArea : this.valueInput;
+    input?.set_value(renderField(id, d.view.card));
+    this.patchDetail(cx, d.gen, { editing: { field: id }, picker: null, error: null, fieldError: null });
+    input?.focus();
+  }
+  // Write what a person chose or typed for a field; a value Jira would never take is shown on the row, without a request.
+  submitField(cx, id, editor, input) {
+    const d = this.detail;
+    if (!d || d.pending) return;
+    let value;
+    try {
+      value = editValue(editor, input);
+    } catch (e) {
+      this.patchDetail(cx, d.gen, { fieldError: { field: id, message: messageOf(e) } });
+      return;
+    }
+    this.mutate(cx, { kind: "setField", field: id, value });
+  }
+  // Enter or Save in the input of the field being edited.
+  saveField(cx) {
+    const d = this.detail;
+    const id = d && editingField(d);
+    const editor = id ? d.meta.get(id) : void 0;
+    if (!id || !editor || editor.kind !== "text" && editor.kind !== "number") return;
+    this.submitField(cx, id, editor, (editor.kind === "text" && editor.adf ? this.valueArea : this.valueInput).value());
+  }
+  // The "set FIELD VALUE" command: a select takes an option's name or id ("None" clears), a multi-select a comma-separated list of them.
+  setFieldFromText(cx, id, text2) {
+    const editor = this.detail?.meta.get(id);
+    if (!editor) return;
+    const idOf = (name) => (editor.kind === "select" || editor.kind === "multi" ? editor.options.find((o) => o.value.toLowerCase() === name.toLowerCase())?.id : void 0) ?? name;
+    this.submitField(
+      cx,
+      id,
+      editor,
+      editor.kind === "select" ? !text2 || text2.toLowerCase() === "none" ? null : idOf(text2) : editor.kind === "multi" ? text2.split(",").map((n) => n.trim()).filter(Boolean).map(idOf) : text2
+    );
+  }
   cancelEdit(cx) {
-    if (this.detail) this.patchDetail(cx, this.detail.gen, { editing: null, picker: null, error: null });
+    if (this.detail) this.patchDetail(cx, this.detail.gen, { editing: null, picker: null, error: null, fieldError: null });
     this.detailFocus.focus();
   }
   // Open the assignee picker (or close it), listing who can take the issue.
@@ -1563,13 +1644,43 @@ var Jira = class extends View {
     const value = div().id("assignee-edit").px(6).py(2).ml(-6).rounded(4).self_start().when(busy, (e) => e.opacity(0.5)).when(!busy, (e) => e.cursor_pointer().hover((h) => h.bg(t.hover)).on_click((_, cx) => this.toggleAssignees(cx))).child(this.detailValue("assignee", text2));
     return v_flex().child(value).when(!!d.picker, (e) => e.child(this.assigneePicker(card, d, d.picker)));
   }
+  // A dropdown under the value, like the assignee picker: "None", then each option Jira allows, with a check on the current one.
+  optionPicker(card, d, id, editor) {
+    const t = theme();
+    const busy = d.pending !== null;
+    const current = optionIds(card.fields[id])[0] ?? null;
+    const row = (rowId, optionId, name) => {
+      const active = optionId === current;
+      return h_flex().id(rowId).gap(8).items_center().px(8).py(4).rounded(4).flex_none().when(active, (e) => e.bg(t.raised)).when(busy, (e) => e.opacity(0.5)).when(!busy, (e) => e.cursor_pointer().hover((h) => h.bg(t.hover)).on_click((_, cx) => active ? this.cancelEdit(cx) : this.submitField(cx, id, editor, optionId))).child(div().flex_1().min_w_0().truncate().text_color(optionId ? t.foreground : t.muted).child(name)).when(active, (e) => e.child(div().text_color(t.muted).child("\u2713")));
+    };
+    return v_flex().id(`field-${id}-list`).gap(2).mt(6).p(6).max_h(180).overflow_y_scroll().rounded(6).bg(t.surface).border_1().border_color(t.border).child(row(`field-${id}-none`, null, "None")).children(editor.options.map((o) => row(`field-${id}-${o.id}`, o.id, o.value)));
+  }
+  // A custom field Jira lets us edit: a select opens its dropdown, a multi-select is toggle chips, text and number open an input.
+  // A write Jira refuses shows its message under the value.
+  fieldEditor(card, d, id, text2, editor) {
+    const t = theme();
+    const busy = d.pending !== null;
+    const failure = d.fieldError?.field === id ? div().mt(4).text_size(12).text_color(t.blocked).child(d.fieldError.message) : null;
+    if (editor.kind === "multi") {
+      const have = new Set(optionIds(card.fields[id]));
+      return v_flex().child(h_flex().gap(4).flex_wrap().when(busy, (e) => e.opacity(0.5)).children(editor.options.map((o) => chip(
+        `field-${id}-${o.id}`,
+        (have.has(o.id) ? "\u2713 " : "") + o.value,
+        have.has(o.id),
+        (cx) => this.submitField(cx, id, editor, editor.options.filter((x) => have.has(x.id) !== (x.id === o.id)).map((x) => x.id))
+      )))).when(!!failure, (e) => e.child(failure));
+    }
+    const open = editingField(d) === id;
+    const value = div().id(`field-${id}-edit`).px(6).py(2).ml(-6).rounded(4).self_start().when(busy, (e) => e.opacity(0.5)).when(!busy, (e) => e.cursor_pointer().hover((h) => h.bg(t.hover)).on_click((_, cx) => this.editField(cx, id))).child(this.detailValue(id, text2));
+    return v_flex().child(value).when(open && editor.kind === "select", (e) => e.child(this.optionPicker(card, d, id, editor))).when(open && (editor.kind === "text" || editor.kind === "number"), (e) => e.child(v_flex().gap(8).mt(6).child(editor.kind === "text" && editor.adf ? this.textArea(this.valueArea, busy) : Input.new(this.valueInput).w_full().px(8).py(3).rounded(4).bg(t.input).border_1().border_color(t.border).text_size(12).text_color(t.foreground).when(busy, (x) => x.opacity(0.5))).child(h_flex().gap(8).justify_end().child(this.actionButton(`field-${id}-cancel`, "Cancel", false, busy, (cx) => this.cancelEdit(cx))).child(this.actionButton(`field-${id}-save`, "Save", true, busy, (cx) => this.saveField(cx)))))).when(!!failure, (e) => e.child(failure));
+  }
   // The scrolling middle: a two-column property grid, then the description and comments, with a rule between sections.
   detailBody(card, d) {
     const t = theme();
-    const fields = this.config.detail.filter((id) => !HEADER_FIELDS2.has(id) && !FOOTER_FIELDS.has(id)).map((id) => ({ id, text: renderField(id, card) || (this.config.detailShowEmpty.includes(id) ? "None" : "") })).filter((r) => r.text || EDITABLE_FIELDS.has(r.id) || r.id === "development" && d.dev);
+    const fields = this.config.detail.filter((id) => !HEADER_FIELDS2.has(id) && !FOOTER_FIELDS.has(id)).map((id) => ({ id, editor: this.config.detailEditable.includes(id) && !OWN_EDITORS.has(id) ? d.meta.get(id) : void 0, text: renderField(id, card) })).map((r) => ({ ...r, text: r.text || (r.editor || this.config.detailShowEmpty.includes(r.id) ? "None" : "") })).filter((r) => r.text || EDITABLE_FIELDS.has(r.id) || r.id === "development" && d.dev);
     const props = fields.filter((r) => !LONG_FIELDS.has(r.id));
     const sections = [
-      ...props.length ? [h_flex().flex_wrap().gap_y(18).children(props.map((r) => v_flex().w(r.id === "labels" ? "100%" : "50%").pr(16).gap(6).child(caption(this.label(r.id))).child(r.id === "labels" ? this.labelsEditor(card, d) : r.id === "assignee" ? this.assigneeEditor(card, d, r.text) : this.detailValue(r.id, r.text))))] : [],
+      ...props.length ? [h_flex().flex_wrap().gap_y(18).children(props.map((r) => v_flex().w(r.id === "labels" ? "100%" : "50%").pr(16).gap(6).child(caption(this.label(r.id))).child(r.id === "labels" ? this.labelsEditor(card, d) : r.id === "assignee" ? this.assigneeEditor(card, d, r.text) : r.editor ? this.fieldEditor(card, d, r.id, r.text, r.editor) : this.detailValue(r.id, r.text))))] : [],
       ...fields.filter((r) => LONG_FIELDS.has(r.id)).map((r) => r.id === "comment" ? this.commentThread(card, d) : r.id === "development" ? this.devSection(d.dev) : r.id === "description" ? this.descriptionSection(card, d, r.text) : v_flex().gap(10).child(caption(this.label(r.id))).child(paragraphs(r.id, r.text)))
     ];
     return v_flex().gap(20).children(sections.map((s, i) => i ? s.pt(20).border_t_1().border_color(t.border) : s));
