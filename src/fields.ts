@@ -32,19 +32,20 @@ interface AdfNode {
 }
 
 const attr = (n: AdfNode, k: string) => (typeof n.attrs?.[k] === "string" ? (n.attrs[k] as string) : "");
-const blocks = (nodes: AdfNode[] | undefined, sep: string) => (nodes ?? []).map(adfText).filter(Boolean).join(sep);
+const nodes = (v: unknown): AdfNode[] => (Array.isArray(v) ? v.filter((n): n is AdfNode => typeof n === "object" && n !== null) : []); // Jira's bodies aren't trusted to be well-formed
+const blocks = (list: unknown, sep: string) => nodes(list).map(adfText).filter(Boolean).join(sep);
 
 // Atlassian Document Format to plain text: blocks split by a blank line, list items by a line.
 function adfText(n: AdfNode): string {
   switch (n.type) {
-    case "text": return n.text ?? "";
+    case "text": return typeof n.text === "string" ? n.text : "";
     case "hardBreak": return "\n";
     case "mention": return attr(n, "text");
     case "emoji": return attr(n, "text") || attr(n, "shortName");
     case "inlineCard": return attr(n, "url");
     case "bulletList":
     case "orderedList":
-      return (n.content ?? []).map((li, i) => (n.type === "orderedList" ? `${i + 1}. ` : "• ") + blocks(li.content, "\n").replaceAll("\n", "\n  ")).join("\n");
+      return nodes(n.content).map((li, i) => (n.type === "orderedList" ? `${i + 1}. ` : "• ") + blocks(li.content, "\n").replaceAll("\n", "\n  ")).join("\n");
     case "doc": case "blockquote": case "panel": case "expand": return blocks(n.content, "\n\n");
     default: return blocks(n.content, "");
   }
