@@ -34,6 +34,7 @@ const meta = {
     labels: { schema: { type: 'array', items: 'string' }, operations: ['add', 'set', 'remove'] },
     locked: { schema: { type: 'number' }, operations: [] },
     other: { schema: { type: 'string' }, operations: ['set'] },
+    environment: { schema: { type: 'string', system: 'environment' }, operations: ['set'] },
   },
 };
 
@@ -47,6 +48,7 @@ describe('parseEditMeta', () => {
     assert.deepEqual(m.get('line'), { kind: 'text', adf: false });
     assert.deepEqual(m.get('area'), { kind: 'text', adf: true });
     assert.deepEqual(m.get('num'), { kind: 'number' });
+    assert.deepEqual(m.get('environment'), { kind: 'text', adf: true }); // a system field that v3 also takes as a document
   });
   it('leaves out unsupported, read-only, and absent fields', () => {
     const m = parsed();

@@ -99,6 +99,64 @@ export async function startFakeJira({ port = 0 } = {}) {
     };
   };
 
+  // ---- custom fields: model.customFields defines them, each issue's `custom` holds the raw values (option ids, text, numbers) ----
+  const adfOf = (text) => ({
+    version: 1,
+    type: 'doc',
+    content: text.split(/\n\s*\n/).map((p) => ({ type: 'paragraph', content: p.split('\n').flatMap((line, n) => [...(n ? [{ type: 'hardBreak' }] : []), { type: 'text', text: line }]) })),
+  });
+  const optionBody = (_def, o) => ({ self: `${base}${API}/customFieldOption/${o.id}`, value: o.value, id: o.id });
+  const customValue = (def, raw) => {
+    switch (def.type) {
+      case 'select': {
+        const o = def.options.find((x) => x.id === raw);
+        return o ? optionBody(def, o) : null;
+      }
+      case 'multi': return (raw ?? []).map((id) => optionBody(def, def.options.find((x) => x.id === id)));
+      case 'textarea': return typeof raw === 'string' && raw.trim() ? adfOf(raw) : (raw ?? null);
+      default: return raw ?? null;
+    }
+  };
+  const customFieldsOf = (i) => Object.fromEntries(model.customFields.map((def) => [def.id, customValue(def, i.custom?.[def.id])]));
+
+  const editMetaField = (def) => ({
+    required: false,
+    schema: {
+      type: { select: 'option', multi: 'array', number: 'number' }[def.type] ?? 'string',
+      ...(def.type === 'multi' && { items: 'option' }),
+      custom: def.custom,
+      customId: Number(def.id.replace('customfield_', '')),
+    },
+    name: def.name,
+    key: def.id,
+    operations: ['set'],
+    ...(def.options && { allowedValues: def.options.map((o) => optionBody(def, o)) }),
+  });
+
+  // The option a PUT value names, by id or (as Jira allows) by value.
+  const optionOf = (def, v) => v && typeof v === 'object' && !Array.isArray(v) && (def.options.find((o) => o.id === v.id) ?? (v.id === undefined && def.options.find((o) => o.value === v.value)));
+
+  // What the PUT accepts for a custom field; throws Jira's 400 with the message under the field's id. null clears.
+  const checkCustom = (def, value) => {
+    const reject = (message) => { throw Object.assign(new HttpError(400), { errors: { [def.id]: message } }); };
+    const known = (v) => optionOf(def, v) || reject(v?.id !== undefined || v?.value !== undefined ? `Option id '${v.id ?? v.value}' is not valid` : "Could not find valid 'id' or 'value' in the Parent Option object.");
+    if (value === null) return;
+    switch (def.type) {
+      case 'select': return void known(value);
+      case 'multi': return void (Array.isArray(value) ? value.forEach(known) : reject('Operation value must be an array'));
+      case 'text': return void (typeof value === 'string' || reject('Operation value must be a string'));
+      case 'textarea': return void (value.type === 'doc' && Array.isArray(value.content) || reject('Operation value must be an Atlassian Document'));
+      case 'number': return void (typeof value === 'number' || reject('Operation value must be a number'));
+    }
+  };
+  const applyCustom = (def, issue, value) => {
+    issue.custom ??= {};
+    issue.custom[def.id] = value === null ? (def.type === 'multi' ? [] : null)
+      : def.type === 'select' ? optionOf(def, value).id
+      : def.type === 'multi' ? value.map((v) => optionOf(def, v).id)
+      : value;
+  };
+
   const fieldsOf = (i, devNull = false) => ({
     summary: i.summary,
     status: statusDetails(statusOf(i.status)),
@@ -113,6 +171,7 @@ export async function startFakeJira({ port = 0 } = {}) {
     created: i.created,
     updated: i.updated,
     customfield_10000: devNull ? null : devField(i),
+    ...customFieldsOf(i),
   });
 
   // `devNull`: search/jql returns null for the Development field, as Jira does; the other endpoints return its string.
@@ -410,6 +469,28 @@ export async function startFakeJira({ port = 0 } = {}) {
       anonymous: () => { throw notFound(); },
       handle: ({ params, q }) => ({ status: 200, body: renderIssue(findIssue(params.issueIdOrKey), fieldList(q) ?? ['*all']) }),
     },
+    {
+      method: 'GET',
+      template: `${API}/issue/{issueIdOrKey}/editmeta`,
+      anonymous: () => { throw notFound(); },
+      handle: ({ params }) => {
+        findIssue(params.issueIdOrKey);
+        const system = (key, name, type, extra = {}) => [key, { required: key === 'summary', schema: { type, ...extra }, name, key, operations: ['set'] }];
+        return {
+          status: 200,
+          body: {
+            fields: {
+              ...Object.fromEntries([
+                system('summary', 'Summary', 'string', { system: 'summary' }),
+                system('description', 'Description', 'string', { system: 'description' }),
+                ['labels', { required: false, schema: { type: 'array', items: 'string', system: 'labels' }, name: 'Labels', key: 'labels', operations: ['add', 'set', 'remove'] }],
+              ]),
+              ...Object.fromEntries(model.customFields.filter((def) => def.editable !== false).map((def) => [def.id, editMetaField(def)])),
+            },
+          },
+        };
+      },
+    },
     // Jira's undocumented dev-status endpoints take the numeric issue id and are absent from Atlassian's OpenAPI specs (`specless`).
     {
       method: 'GET',
@@ -446,11 +527,20 @@ export async function startFakeJira({ port = 0 } = {}) {
         if ('description' in fields && fields.description !== null && (fields.description?.type !== 'doc' || !Array.isArray(fields.description.content))) throw bad('Operation value must be an Atlassian Document');
         if ('labels' in fields) checkLabels(fields.labels);
         if ('summary' in fields && (typeof fields.summary !== 'string' || !fields.summary.trim())) throw bad('You must specify a summary of the issue.');
+        // Custom fields: only the ones on the edit screen can be set.
+        const editable = model.customFields.filter((def) => def.editable !== false);
+        const customs = Object.keys(fields).filter((k) => k.startsWith('customfield_') && k !== 'customfield_10000');
+        for (const id of customs) {
+          const def = editable.find((d) => d.id === id);
+          if (!def) throw Object.assign(new HttpError(400), { errors: { [id]: `Field '${id}' cannot be set. It is not on the appropriate screen, or unknown.` } });
+          checkCustom(def, fields[id]);
+        }
         const ops = update.labels ?? [];
         for (const op of ops) checkLabels([op.add ?? op.remove ?? ''].concat(op.set ?? []));
         if ('description' in fields) i.description = fields.description;
         if ('summary' in fields) i.summary = fields.summary;
         if ('labels' in fields) i.labels = [...new Set(fields.labels)];
+        for (const id of customs) applyCustom(editable.find((d) => d.id === id), i, fields[id]);
         for (const op of ops) {
           if (op.set) i.labels = [...new Set(op.set)];
           else if (op.add !== undefined) i.labels = [...new Set([...i.labels, op.add])];

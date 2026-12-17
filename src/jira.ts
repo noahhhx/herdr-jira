@@ -135,7 +135,7 @@ export function parseEditMeta(json: unknown, ids: readonly string[]): Map<string
     const options = (Array.isArray(f.allowedValues) ? f.allowedValues : []).map((v: unknown) => ({ id: str(obj(v).id), value: str(obj(v).value) })).filter((o) => o.id && o.value);
     if (schema.type === "option") editors.set(id, { kind: "select", options });
     else if (schema.type === "array" && schema.items === "option") editors.set(id, { kind: "multi", options });
-    else if (schema.type === "string") editors.set(id, { kind: "text", adf: str(schema.custom).endsWith(":textarea") });
+    else if (schema.type === "string") editors.set(id, { kind: "text", adf: str(schema.custom).endsWith(":textarea") || schema.system === "description" || schema.system === "environment" });
     else if (schema.type === "number") editors.set(id, { kind: "number" });
   }
   return editors;
