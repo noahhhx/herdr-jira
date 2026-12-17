@@ -38,6 +38,7 @@ export interface Config {
   card: string[];
   detail: string[];
   detailShowEmpty: string[]; // field ids whose detail rows show, as "None", even when empty
+  detailEditable: string[]; // field ids in `detail` that the overlay can edit, when Jira's edit screen allows it
   detailWidth: number; // the issue overlay's width, in percent of the pane
   filters: string[];
   names: Record<string, string>; // display names by field id, shown instead of the id or the built-in label
@@ -58,6 +59,7 @@ export const DEFAULT_CONFIG: Config = {
   card: ["key", "summary", "assignee", "priority"],
   detail: ["summary", "status", "assignee", "reporter", "priority", "issuetype", "labels", "created", "updated", "description", "comment"],
   detailShowEmpty: [],
+  detailEditable: [],
   detailWidth: 75,
   filters: ["assignee"],
   names: {},
@@ -84,7 +86,7 @@ export function parseConfig(text: string | null, source: string): Config {
   if (text === null) return DEFAULT_CONFIG;
   const raw = parseJson(text, source);
   const unknown = Object.keys(raw).filter((k) => !Object.hasOwn(DEFAULT_CONFIG, k));
-  if (unknown.length) throw new ConfigError(`${source}: unknown key "${unknown[0]}" (expected credentials, boards, card, detail, detailShowEmpty, detailWidth, filters, names, colors, agent)`);
+  if (unknown.length) throw new ConfigError(`${source}: unknown key "${unknown[0]}" (expected credentials, boards, card, detail, detailShowEmpty, detailEditable, detailWidth, filters, names, colors, agent)`);
   const credentials = raw.credentials ?? DEFAULT_CONFIG.credentials;
   if (typeof credentials !== "string" || !credentials) throw new ConfigError(`${source}: "credentials" must be a file path`);
   const boards = raw.boards ?? DEFAULT_CONFIG.boards;
@@ -95,13 +97,15 @@ export function parseConfig(text: string | null, source: string): Config {
   if (!Array.isArray(detail) || !detail.length || !detail.every((f) => typeof f === "string" && f)) throw new ConfigError(`${source}: "detail" must be a non-empty array of field ids`);
   const detailShowEmpty = raw.detailShowEmpty ?? DEFAULT_CONFIG.detailShowEmpty;
   if (!Array.isArray(detailShowEmpty) || !detailShowEmpty.every((f) => typeof f === "string" && f)) throw new ConfigError(`${source}: "detailShowEmpty" must be an array of field ids`);
+  const detailEditable = raw.detailEditable ?? DEFAULT_CONFIG.detailEditable;
+  if (!Array.isArray(detailEditable) || !detailEditable.every((f) => typeof f === "string" && f)) throw new ConfigError(`${source}: "detailEditable" must be an array of field ids`);
   const detailWidth = raw.detailWidth ?? DEFAULT_CONFIG.detailWidth;
   if (typeof detailWidth !== "number" || !(detailWidth >= 30 && detailWidth <= 100)) throw new ConfigError(`${source}: "detailWidth" must be a number from 30 to 100 (percent of the pane's width)`);
   const filters = raw.filters ?? DEFAULT_CONFIG.filters;
   if (!Array.isArray(filters) || !filters.every((f) => typeof f === "string" && f)) throw new ConfigError(`${source}: "filters" must be an array of field ids`);
   const names = raw.names ?? DEFAULT_CONFIG.names;
   if (typeof names !== "object" || names === null || Array.isArray(names) || !Object.values(names).every((n) => typeof n === "string" && n.trim())) throw new ConfigError(`${source}: "names" must be an object that maps field ids to display names (non-empty strings)`);
-  return { credentials, boards: boards as number[], card: card as string[], detail: detail as string[], detailShowEmpty: detailShowEmpty as string[], detailWidth, filters: filters as string[], names: names as Record<string, string>, colors: parseColors(raw.colors, source), agent: parseAgent(raw.agent, source) };
+  return { credentials, boards: boards as number[], card: card as string[], detail: detail as string[], detailShowEmpty: detailShowEmpty as string[], detailEditable: detailEditable as string[], detailWidth, filters: filters as string[], names: names as Record<string, string>, colors: parseColors(raw.colors, source), agent: parseAgent(raw.agent, source) };
 }
 
 function parseColor(v: unknown, key: string, source: string): ColorSpec {
@@ -199,7 +203,7 @@ export async function loadConfig(): Promise<LoadedConfig> {
 }
 
 export const serializeConfig = (c: Config): string =>
-  JSON.stringify({ credentials: c.credentials, boards: c.boards, card: c.card, detail: c.detail, detailShowEmpty: c.detailShowEmpty, detailWidth: c.detailWidth, filters: c.filters, names: c.names, colors: c.colors, agent: c.agent }, null, 2) + "\n";
+  JSON.stringify({ credentials: c.credentials, boards: c.boards, card: c.card, detail: c.detail, detailShowEmpty: c.detailShowEmpty, detailEditable: c.detailEditable, detailWidth: c.detailWidth, filters: c.filters, names: c.names, colors: c.colors, agent: c.agent }, null, 2) + "\n";
 
 // Validate by round-tripping through the parser, then write only if the file is still what we read.
 export async function saveConfig(loaded: { path: string; text: string | null }, next: Config): Promise<void> {
